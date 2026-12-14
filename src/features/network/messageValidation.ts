@@ -1,3 +1,4 @@
+import { isSignalPaintEffectSettings } from "../effects/effectDefinitions.ts"
 import type {
   AudioSettingsSnapshotMessage,
   AudioInstancesSnapshotMessage,
@@ -381,6 +382,7 @@ function isTriggeredCircleVisualCvRouting(value: unknown) {
 export function isAudioCircleSettings(value: unknown) {
   return (
     isRecord(value) &&
+    (value.effects === undefined || isSignalPaintEffectSettings(value.effects)) &&
     isFiniteNumber(value.sampleStartPercent) &&
     value.sampleStartPercent >= 0 &&
     value.sampleStartPercent <= 100 &&

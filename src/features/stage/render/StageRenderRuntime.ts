@@ -19,6 +19,8 @@ import {
   updateVisualCvRouteSignal,
 } from "@/features/visualCv/visualCvLogic"
 import type { VisualCvRouteState } from "@/features/visualCv/visualCvLogic"
+import type { VisualCvRouteSignal } from "@/features/visualCv/visualCvTypes"
+import { effectDefinitions, resolveEffectSettings, resolveParameter } from "@/features/effects/effectDefinitions"
 import { normalizeAudioControlledShapeSettings } from "@/features/shapeGenerator/shapeGeneratorTypes"
 import { stageConfig, type StageConfig } from "@/features/stage/stageConfig"
 import { ColorControlModule } from "@/features/stage/modules/colorControl"
@@ -26,6 +28,8 @@ import { CenterShapeModule } from "@/features/stage/modules/centerShape"
 import { RipplePaintModule } from "@/features/stage/modules/ripplePaint"
 import { SpiralMotionModule } from "@/features/stage/modules/spiralMotion"
 import { TrailPaintModule } from "@/features/stage/modules/trailPaint"
+import { OscillatorStripesModule } from "@/features/stage/modules/oscillatorStripes/OscillatorStripesModule"
+import { WaveDisplacementModule } from "@/features/stage/modules/waveDisplacement/WaveDisplacementModule"
 import { startAnimationLoop, type AnimationLoopHandle } from "./animationLoop"
 import { createCamera, resizeCameraToViewport } from "./createCamera"
 import { createRenderer, type StageRenderCanvas } from "./createRenderer"
@@ -94,9 +98,15 @@ export class StageRenderRuntime {
 
   private readonly trailPaint: TrailPaintModule
 
+  private readonly oscillatorStripes: OscillatorStripesModule
+
+  private readonly waveDisplacement: WaveDisplacementModule
+
   private readonly audioRouteSettings = new Map<string, AudioCircleSettings>()
 
   private readonly visualCvRouteStates = new Map<string, VisualCvRouteState>()
+
+  private readonly latestCvSignals = new Map<string, VisualCvRouteSignal>()
 
   private readonly loop: AnimationLoopHandle
 
@@ -132,6 +142,8 @@ export class StageRenderRuntime {
       maxRipples: config.maxRipples,
     })
     this.trailPaint = new TrailPaintModule({ scene: this.scene })
+    this.oscillatorStripes = new OscillatorStripesModule(this.scene, this.world)
+    this.waveDisplacement = new WaveDisplacementModule(width, height, pixelRatio)
     this.loop = startAnimationLoop((dt) => this.update(dt))
   }
 
@@ -145,6 +157,8 @@ export class StageRenderRuntime {
         width,
       }),
     )
+    this.oscillatorStripes.resize(this.world)
+    this.waveDisplacement.resize(width, height, pixelRatio)
   }
 
   receiveAudioSettings(audioInstanceId: string, settings: AudioCircleSettings) {
@@ -155,6 +169,7 @@ export class StageRenderRuntime {
 
     this.audioRouteSettings.set(audioInstanceId, normalizedSettings)
     this.visualCvRouteStates.delete(audioInstanceId)
+    this.latestCvSignals.delete(audioInstanceId)
     this.spiralMotion.receiveAudioSettings(audioInstanceId, normalizedSettings)
     this.centerShape.receiveAudioSettings(audioInstanceId, normalizedSettings)
   }
@@ -162,6 +177,7 @@ export class StageRenderRuntime {
   removeAudioInstance(audioInstanceId: string) {
     this.audioRouteSettings.delete(audioInstanceId)
     this.visualCvRouteStates.delete(audioInstanceId)
+    this.latestCvSignals.delete(audioInstanceId)
     this.spiralMotion.removeAudioInstance(audioInstanceId)
     this.centerShape.removeAudioInstance(audioInstanceId)
   }
@@ -182,8 +198,8 @@ export class StageRenderRuntime {
         timestamp: frame.timestamp,
       })
       const visualCvSignal = visualCvResult.signal
-      const circleRouting =
-        settings.triggeredCircles ?? defaultTriggeredCircleRouting
+      const effects = resolveEffectSettings(settings.effects, settings.triggeredCircles ?? defaultTriggeredCircleRouting)
+      const circleRouting = effects["triggered-circles"].routing
       const routedRouteSignal = createRoutedAudioRouteSignal({
         routeSignal,
         routing: circleRouting,
@@ -194,11 +210,12 @@ export class StageRenderRuntime {
         routeSignal.audioInstanceId,
         visualCvResult.state,
       )
+      this.latestCvSignals.set(routeSignal.audioInstanceId, visualCvSignal)
       this.spiralMotion.receiveVisualCvRouteSignal(visualCvSignal)
       this.centerShape.receiveVisualCvRouteSignal(visualCvSignal)
       this.ripplePaint.receiveAudioRouteSignal(routedRouteSignal)
 
-      if (!isVisualCvTriggerActive(visualCvSignal, circleRouting.triggerSource)) {
+      if (!effects["triggered-circles"].enabled || !isVisualCvTriggerActive(visualCvSignal, circleRouting.triggerSource)) {
         return
       }
 
@@ -273,6 +290,7 @@ export class StageRenderRuntime {
 
   resetVisualCvRouteStates() {
     this.visualCvRouteStates.clear()
+    this.latestCvSignals.clear()
   }
 
   dispose() {
@@ -282,10 +300,29 @@ export class StageRenderRuntime {
     this.spiralMotion.dispose()
     this.ripplePaint.dispose()
     this.trailPaint.dispose()
+    this.oscillatorStripes.dispose()
+    this.waveDisplacement.dispose()
     this.renderer.dispose()
   }
 
   private update(dt: number) {
+    for (const id of ["oscillator-stripes", "wave-displacement"] as const) {
+      const definition = effectDefinitions.find((entry) => entry.id === id)!
+      const active = [...this.audioRouteSettings.entries()].find(([, settings]) => resolveEffectSettings(settings.effects, settings.triggeredCircles ?? defaultTriggeredCircleRouting)[id].enabled)
+      if (!active) {
+        if (id === "oscillator-stripes") this.oscillatorStripes.setParameters({ enabled: false, frequency: 18, speed: 0, width: 0.28, opacity: 0, color: "#00d1ff" })
+        else this.waveDisplacement.setParameters({ enabled: false, amplitude: 0, wavelength: 12, rate: 0 })
+        continue
+      }
+      const [audioInstanceId, settings] = active
+      const effect = resolveEffectSettings(settings.effects, settings.triggeredCircles ?? defaultTriggeredCircleRouting)[id]
+      const signal = this.latestCvSignals.get(audioInstanceId) ?? null
+      const values = Object.fromEntries(definition.parameters.map((parameter) => [parameter.key, resolveParameter(effect.parameters[parameter.key], parameter, signal)]))
+      if (id === "oscillator-stripes") this.oscillatorStripes.setParameters({ enabled: true, color: effect.color, frequency: values.frequency, speed: values.speed, width: values.width, opacity: values.opacity })
+      else this.waveDisplacement.setParameters({ enabled: true, amplitude: values.amplitude, wavelength: values.wavelength, rate: values.rate })
+    }
+    this.oscillatorStripes.update(dt)
+    this.waveDisplacement.update(dt)
     this.ripplePaint.update(dt)
     this.trailPaint.update(dt)
     this.spiralMotion.update(dt)
@@ -294,6 +331,7 @@ export class StageRenderRuntime {
     this.scene.background = new THREE.Color(
       this.colorControl.resolveBackgroundColor(this.config.backgroundColor),
     )
-    this.renderer.render(this.scene, this.camera)
+    if (this.waveDisplacement.enabled) this.waveDisplacement.render(this.renderer, this.scene, this.camera)
+    else this.renderer.render(this.scene, this.camera)
   }
 }

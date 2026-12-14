@@ -16,6 +16,7 @@ import type {
   AudioAnalysisFrame,
   AudioCircleSettings,
 } from "@/features/network/protocolTypes"
+import { createDefaultEffectSettings, effectDefinitions, modulationSources, resolveEffectSettings, type EffectId, type NumericEffectSettings } from "@/features/effects/effectDefinitions"
 import { ColorPicker } from "../shared/ColorPicker"
 import { ControlSlider } from "../shared/ControlSlider"
 import { ControllerNav } from "../shared/ControllerNav"
@@ -110,6 +111,7 @@ const defaultAudioSettings: AudioCircleSettings = {
   circleShrinkOnFall: false,
   circleLevelControlsSize: false,
   triggeredCircles: defaultTriggeredCircleRouting,
+  effects: createDefaultEffectSettings(defaultTriggeredCircleRouting),
   visualCv: defaultVisualCvSettings,
   centerShape: createDefaultAudioControlledShapeSettings(),
 }
@@ -1071,6 +1073,7 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
   const levelMotionStateRef = useRef<AudioLevelMotionState | null>(null)
   const levelMotionHistoryRef = useRef<AudioLevelMotionHistorySample[]>([])
   const visualCvPreviewRef = useRef<VisualCvPreviewPanelHandle | null>(null)
+  const [selectedEffectId, setSelectedEffectId] = useState<EffectId>("oscillator-stripes")
   const lastControllerStateUpdateAtRef = useRef(0)
   const resetCycleStartsRef = useRef<Partial<Record<ResetCycleName, number>>>(
     {},
@@ -1204,8 +1207,10 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
         ...defaultAudioSettings,
         ...socket.audioSettings,
         triggeredCircles:
+          socket.audioSettings.effects?.["triggered-circles"].routing ??
           socket.audioSettings.triggeredCircles ??
           defaultAudioSettings.triggeredCircles,
+        effects: resolveEffectSettings(socket.audioSettings.effects, socket.audioSettings.triggeredCircles ?? defaultTriggeredCircleRouting),
         visualCv: socket.audioSettings.visualCv ?? defaultAudioSettings.visualCv,
         centerShape: normalizeCenterShapeSettings(
           socket.audioSettings.centerShape,
@@ -1328,6 +1333,10 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
         ...currentSettings,
         ...patch,
       }
+      if (patch.triggeredCircles) {
+        const effects = resolveEffectSettings(nextSettings.effects, patch.triggeredCircles)
+        nextSettings.effects = { ...effects, "triggered-circles": { ...effects["triggered-circles"], routing: patch.triggeredCircles } }
+      }
 
       socket.sendAudioSettingsUpdate(
         createAudioSettingsUpdateMessage({
@@ -1345,6 +1354,16 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
 
   function updateVisualCv(visualCv: VisualCvSettings) {
     updateSettings({ visualCv })
+  }
+
+  function updateNumericEffect(id: "oscillator-stripes" | "wave-displacement", patch: Partial<NumericEffectSettings>) {
+    const effects = resolveEffectSettings(settings.effects, settings.triggeredCircles)
+    updateSettings({ effects: { ...effects, [id]: { ...effects[id], ...patch } } })
+  }
+
+  function updateEffectEnabled(id: EffectId, enabled: boolean) {
+    const effects = resolveEffectSettings(settings.effects, settings.triggeredCircles)
+    updateSettings({ effects: { ...effects, [id]: { ...effects[id], enabled } } })
   }
 
   function updateTriggeredCircles(
@@ -1756,6 +1775,31 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
         settings={settings.visualCv}
         onSettingsChange={updateVisualCv}
       />
+
+      <section className="audio-pulse-panel" aria-label="Signal Paint effects">
+        <header><p className="eyebrow">Signal Paint Effects</p><h2>Audio Reactive Effects</h2></header>
+        <label className="control-field"><span>Effect</span><select value={selectedEffectId} onChange={(event) => setSelectedEffectId(event.currentTarget.value as EffectId)}>
+          {effectDefinitions.map((definition) => <option key={definition.id} value={definition.id}>{definition.label} ({definition.kind})</option>)}
+        </select></label>
+        <label className="audio-checkbox-field"><input type="checkbox" checked={resolveEffectSettings(settings.effects, settings.triggeredCircles)[selectedEffectId].enabled} onChange={(event) => updateEffectEnabled(selectedEffectId, event.currentTarget.checked)} /><span>Enabled</span></label>
+        {selectedEffectId !== "triggered-circles" ? (() => {
+          const id = selectedEffectId
+          const effect = resolveEffectSettings(settings.effects, settings.triggeredCircles)[id]
+          const definition = effectDefinitions.find((item) => item.id === id)!
+          return <>
+            {id === "oscillator-stripes" ? <label className="control-field"><span>Stripe color</span><input type="color" value={effect.color} onChange={(event) => updateNumericEffect(id, { color: event.currentTarget.value })} /></label> : null}
+            {definition.parameters.map((parameter) => {
+              const current = effect.parameters[parameter.key]
+              const setParameter = (patch: Partial<typeof current>) => updateNumericEffect(id, { parameters: { ...effect.parameters, [parameter.key]: { ...current, ...patch } } })
+              return <div key={parameter.key} className="audio-cv-routing-grid">
+                <ControlSlider label={parameter.label} value={current.value} min={parameter.min} max={parameter.max} step={parameter.step} onValueChange={(value) => setParameter({ value })} />
+                <label className="control-field"><span>{parameter.label} CV</span><select value={current.source} onChange={(event) => setParameter({ source: event.currentTarget.value as typeof current.source })}>{modulationSources.map((source) => <option key={source} value={source}>{source}</option>)}</select></label>
+                <ControlSlider label="CV amount" value={current.amount} min={-1} max={1} step={0.01} onValueChange={(amount) => setParameter({ amount })} />
+              </div>
+            })}
+          </>
+        })() : <p>Trigger, size, growth and release sources are configured below.</p>}
+      </section>
 
       <section className="audio-pulse-panel" aria-label="Triggered circle behavior">
         <header>

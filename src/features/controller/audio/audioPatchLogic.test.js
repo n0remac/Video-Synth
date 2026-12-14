@@ -5,6 +5,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { isAudioCircleSettings } from "../../network/messageValidation.ts"
 import { blendAudioSettings } from "./audioPatchFade.ts"
+import { createDefaultEffectSettings } from "../../effects/effectDefinitions.ts"
 import {
   createAudioPatch,
   deleteAudioPatch,
@@ -172,6 +173,23 @@ test("rejects saved audio patches with invalid settings", async () => {
       createAudioPatch({ name: "Too Hot", settings }, { filePath }),
       /Invalid audio patch settings/,
     )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("saves new effect settings alongside legacy circle patches", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "audio-effects-"))
+  const filePath = path.join(directory, "patches.json")
+  try {
+    const legacy = await createAudioPatch({ name: "Legacy", settings: cloneSettings() }, { filePath })
+    const effects = createDefaultEffectSettings(validAudioSettings.triggeredCircles)
+    effects["oscillator-stripes"].enabled = true
+    effects["wave-displacement"].parameters.amplitude.source = "envelope"
+    const modern = await createAudioPatch({ name: "Effects", settings: cloneSettings({ effects }) }, { filePath })
+    const loaded = await listAudioPatches({ filePath })
+    assert.equal(loaded.find((patch) => patch.id === legacy.id)?.settings.effects, undefined)
+    assert.deepEqual(loaded.find((patch) => patch.id === modern.id)?.settings.effects, effects)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

@@ -1,4 +1,5 @@
 import type { PatchDefinition } from "@/features/stage/patches/patchTypes"
+import type { SignalPaintEffectSettings } from "@/features/effects/effectDefinitions"
 import type { AudioControlledShapeSettings } from "@/features/shapeGenerator/shapeGeneratorTypes"
 import type {
   TriggeredCircleVisualCvRouting,
@@ -34,6 +35,7 @@ export type PointerMessage = {
 export type AudioTriggerMode = "manual" | "adaptive"
 
 export type AudioCircleSettings = {
+  effects?: SignalPaintEffectSettings
   sampleStartPercent: number
   sampleEndPercent: number
   triggerMode: AudioTriggerMode
