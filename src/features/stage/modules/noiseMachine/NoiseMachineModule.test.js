@@ -47,11 +47,13 @@ test("the shared Noise clock pauses and changes speed without jumping", () => {
   }
   runtime.update(frame, .05)
   assert.equal(uniforms.uTime.value, .025)
+  const firstCloudTime = uniforms.uCloudTime.value
   const firstGroupTime = uniforms.uGroupTime.value
   assert.ok(firstGroupTime > 0)
   runtime.update({ ...frame, values: { ...frame.values, texture: 0, scale: 18, speed: 0 } }, .05)
   assert.equal(uniforms.uTime.value, .025)
   assert.equal(uniforms.uGroupTime.value, firstGroupTime)
+  assert.ok(uniforms.uCloudTime.value > firstCloudTime, "cloud density evolves without wind")
   runtime.update({ ...frame, values: { ...frame.values, texture: 2, speed: 1 } }, .05)
   assert.ok(Math.abs(uniforms.uTime.value - .075) < 1e-9)
   assert.ok(uniforms.uGroupTime.value > firstGroupTime)

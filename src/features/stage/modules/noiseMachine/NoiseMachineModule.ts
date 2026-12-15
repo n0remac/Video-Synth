@@ -3,7 +3,7 @@ import type { NumericEffectDefinition } from "../../../effects/effectTypes"
 const fragmentShader = /* glsl */ `
 varying vec2 vUv;
 uniform vec3 uColor;
-uniform float uAspect, uTime, uGroupTime, uTexture, uScale, uContrast, uBass, uHigh;
+uniform float uAspect, uTime, uGroupTime, uCloudTime, uTexture, uScale, uContrast, uBass, uHigh;
 
 float hash31(vec3 p) {
   p = fract(p * .1031);
@@ -57,35 +57,45 @@ float cells(vec2 p) {
   return .16 + .74 * (1. - smoothstep(.015, .28, sqrt(next) - sqrt(nearest)))
        + .1 * (1. - smoothstep(0., .85, sqrt(nearest)));
 }
-float textureAt(float kind, vec2 p) {
-  if (kind < .5) {
-    return grain(p * 11. + vec2(43., 16.), uTime * 2.7) * .78 + .11;
+float cloudDensity(vec2 uv) {
+  // A wind moves the entire density, while the three spatial scales evolve independently.
+  vec2 q = uv - uTime * vec2(.145, .052);
+  vec2 curl = sin(q.yx * vec2(5.4, 4.2) + vec2(uCloudTime * .71, -uCloudTime * .54));
+  q += curl * .061;
+  float body = evolvingField(q * vec2(3.0, 3.9) + vec2(12.7, 19.3), 7.35 + uCloudTime * .66);
+  vec2 detail = q * vec2(3.45, 5.28) * (1. + uScale * .12);
+  float wisps = evolvingField(detail + vec2(23.6, 16.2), 18.56 + uCloudTime * .91);
+  float fray = evolvingField(detail * 2.12 + vec2(7.8, 32.4), 55.34 + uCloudTime * 1.37);
+  // Sum before applying a cutoff: detail can create a new wisp or break a bridge.
+  return .48 * body + .40 * wisps + .12 * fray;
+}
+vec3 shade(float raw, float coverage, float treble) {
+  float value = clamp(.48 + (raw + treble - .48) * uContrast, 0., 1.);
+  vec3 dark = uColor * .045 + vec3(.007, .008, .016);
+  vec3 light = mix(uColor, vec3(1.), value * value * .58);
+  return mix(vec3(.005, .007, .012), mix(dark, light, value), coverage);
+}
+vec3 materialAt(float kind, vec2 uv, vec2 p, vec2 bend, float treble) {
+  if (kind > .5 && kind < 1.5) {
+    float density = cloudDensity(uv + bend * uBass * .095);
+    // Cloud uses its own density for both color and silhouette; no shared group mask.
+    return shade(smoothstep(.37, .83, density), smoothstep(.46, .65, density), treble);
   }
-  if (kind < 1.5) {
-    return .54 * field(p, 3.) + .27 * field(p * 2.03 + 11., 11.)
-         + .14 * field(p * 4.09 - 5., 17.) + .05 * field(p * 8.15, 29.);
-  }
-  return cells(p * 1.15);
+  float raw = kind < .5
+    ? grain(p * 11. + vec2(43., 16.), uTime * 2.7) * .78 + .11
+    : cells(p * 1.15);
+  return shade(raw, groupMask(uv + bend * uBass * .095, uGroupTime), treble);
 }
 void main() {
   vec2 uv = (vUv - .5) * vec2(uAspect, 1.);
-  vec2 drift = uTime * vec2(.32, -.19);
-  // Broad displacement is measured in screen space, independently of texture scale.
   vec2 bend = sin(uv.yx * vec2(8., 6.) + vec2(uTime, -uTime * .83));
-  vec2 warped = uv + bend * (.017 + uBass * .095);
-  vec2 p = warped * uScale + drift;
+  vec2 p = (uv + bend * (.017 + uBass * .095)) * uScale + uTime * vec2(.32, -.19);
+  float treble = uHigh > .001 ? uHigh * (grain(p * 15. + 27., uTime * 2.7) - .5) * .31 : 0.;
   float first = floor(uTexture);
-  float raw = textureAt(first, p);
   float blend = fract(uTexture);
-  if (blend > .002) raw = mix(raw, textureAt(first + 1., p), blend);
-  if (uHigh > .001) raw += uHigh * (grain(p * 15. + 27., uTime * 2.7) - .5) * .31;
-  float value = clamp(.48 + (raw - .48) * uContrast, 0., 1.);
-  vec3 dark = uColor * .045 + vec3(.007, .008, .016);
-  vec3 light = mix(uColor, vec3(1.), value * value * .58);
-  // Apply the same mask after texturing. Neither texture nor its scale changes the silhouette.
-  float mask = groupMask(uv + bend * uBass * .095, uGroupTime);
-  vec3 background = vec3(.005, .007, .012);
-  gl_FragColor = vec4(mix(background, mix(dark, light, value), mask), 1.);
+  vec3 color = materialAt(first, uv, p, bend, treble);
+  if (blend > .002) color = mix(color, materialAt(first + 1., uv, p, bend, treble), blend);
+  gl_FragColor = vec4(color, 1.);
   #include <colorspace_fragment>
 }
 `
@@ -103,7 +113,7 @@ export const noiseMachine = {
   create({ three, scene, world }) {
     const uniforms = {
       uColor: { value: new three.Color("#557fe8") }, uAspect: { value: 1 }, uTime: { value: 0 },
-      uGroupTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
+      uGroupTime: { value: 0 }, uCloudTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
       uBass: { value: 0 }, uHigh: { value: 0 },
     }
     const material = new three.ShaderMaterial({
@@ -133,6 +143,8 @@ export const noiseMachine = {
         uniforms.uContrast.value = values.contrast
         uniforms.uScale.value = values.scale
         uniforms.uTime.value += dt * values.speed
+        // Motion can stop the wind, not the formation/dissolution of cloud density.
+        uniforms.uCloudTime.value += dt * .17
         // Let performers speed up the texture without making the broad regions flicker.
         uniforms.uGroupTime.value += dt * .72 * values.speed / (.70 + values.speed)
         // Only run two texture generators during the brief crossfade.

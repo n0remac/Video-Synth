@@ -5,7 +5,7 @@ export const patches = {
   pulse: { label: "Pulse", description: "Hits bloom into rings from the center.", center: ["Hit Threshold", null], defaults: [.55, .48, .22, .67, .40, .50] },
   prism: { label: "Prism", description: "Audio pulls colors apart at the edges.", center: ["Stripe Width", null], defaults: [.38, .33, .77, .69, .40, .50] },
   shape: { label: "Shape", description: "A single shape slowly turns and breathes.", center: ["Twist", "Taper"], defaults: [.48, .38, .46, .63, .50, .50] },
-  noise: { label: "Noise", description: "Islands of grain, cloud, or cells slowly form and dissolve.", center: ["Texture", "Scale"], defaults: [.54, .32, .64, .66, .50, .54] },
+  noise: { label: "Noise", description: "Cloud wisps form and merge; Grain and Cells fill drifting islands.", center: ["Texture", "Scale"], defaults: [.54, .32, .64, .66, .50, .54] },
   spiral: { label: "Spiral", description: "A stream of shapes winds across the screen.", center: ["Tightness", "Radius"], defaults: [.45, .40, .82, .58, .45, .55] },
 }
 
