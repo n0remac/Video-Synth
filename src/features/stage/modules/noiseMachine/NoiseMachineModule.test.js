@@ -36,3 +36,25 @@ test("Noise renders the requested texture and separates audio gestures", () => {
   runtime.dispose()
   assert.equal(scene.children.length, 0)
 })
+
+test("the shared Noise clock pauses and changes speed without jumping", () => {
+  const scene = new three.Scene()
+  const runtime = noiseMachine.create({ three, scene, world: { worldWidth: 16, worldHeight: 9 } })
+  const uniforms = scene.children[0].material.uniforms
+  const frame = {
+    enabled: true, color: "#557fe8",
+    values: { texture: 1, scale: 5, contrast: 1.35, speed: .5, response: 0 },
+  }
+  runtime.update(frame, .05)
+  assert.equal(uniforms.uTime.value, .025)
+  const firstGroupTime = uniforms.uGroupTime.value
+  assert.ok(firstGroupTime > 0)
+  runtime.update({ ...frame, values: { ...frame.values, texture: 0, scale: 18, speed: 0 } }, .05)
+  assert.equal(uniforms.uTime.value, .025)
+  assert.equal(uniforms.uGroupTime.value, firstGroupTime)
+  runtime.update({ ...frame, values: { ...frame.values, texture: 2, speed: 1 } }, .05)
+  assert.ok(Math.abs(uniforms.uTime.value - .075) < 1e-9)
+  assert.ok(uniforms.uGroupTime.value > firstGroupTime)
+  assert.ok(uniforms.uGroupTime.value < uniforms.uTime.value)
+  runtime.dispose()
+})

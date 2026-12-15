@@ -3,7 +3,7 @@ import type { NumericEffectDefinition } from "../../../effects/effectTypes"
 const fragmentShader = /* glsl */ `
 varying vec2 vUv;
 uniform vec3 uColor;
-uniform float uAspect, uTime, uTexture, uScale, uContrast, uBass, uHigh;
+uniform float uAspect, uTime, uGroupTime, uTexture, uScale, uContrast, uBass, uHigh;
 
 float hash31(vec3 p) {
   p = fract(p * .1031);
@@ -19,6 +19,21 @@ float field(vec2 p, float z) {
   float d = hash31(vec3(i + vec2(1.), z));
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// An interpolated time coordinate, not a fresh seed on each frame.
+float evolvingField(vec2 p, float t) {
+  float slice = floor(t);
+  return mix(field(p, slice), field(p, slice + 1.), smoothstep(0., 1., fract(t)));
+}
+
+float groupMask(vec2 uv, float time) {
+  // Low spatial frequency gives neighboring pixels a shared silhouette.
+  // Time evolves this silhouette in place instead of panning it across the screen.
+  vec2 p = uv * 3.65 + vec2(12.7, 19.3);
+  p += .22 * sin(p.yx * vec2(1.67, 1.92));
+  float density = evolvingField(p, 7.35 + time);
+  return smoothstep(.46, .60, density);
+}
+
 float grain(vec2 p, float t) {
   float phase = fract(t);
   return mix(hash31(vec3(floor(p), floor(t))),
@@ -57,7 +72,8 @@ void main() {
   vec2 drift = uTime * vec2(.32, -.19);
   // Broad displacement is measured in screen space, independently of texture scale.
   vec2 bend = sin(uv.yx * vec2(8., 6.) + vec2(uTime, -uTime * .83));
-  vec2 p = (uv + bend * (.017 + uBass * .095)) * uScale + drift;
+  vec2 warped = uv + bend * (.017 + uBass * .095);
+  vec2 p = warped * uScale + drift;
   float first = floor(uTexture);
   float raw = textureAt(first, p);
   float blend = fract(uTexture);
@@ -66,7 +82,10 @@ void main() {
   float value = clamp(.48 + (raw - .48) * uContrast, 0., 1.);
   vec3 dark = uColor * .045 + vec3(.007, .008, .016);
   vec3 light = mix(uColor, vec3(1.), value * value * .58);
-  gl_FragColor = vec4(mix(dark, light, value), 1.);
+  // Apply the same mask after texturing. Neither texture nor its scale changes the silhouette.
+  float mask = groupMask(uv + bend * uBass * .095, uGroupTime);
+  vec3 background = vec3(.005, .007, .012);
+  gl_FragColor = vec4(mix(background, mix(dark, light, value), mask), 1.);
   #include <colorspace_fragment>
 }
 `
@@ -84,7 +103,7 @@ export const noiseMachine = {
   create({ three, scene, world }) {
     const uniforms = {
       uColor: { value: new three.Color("#557fe8") }, uAspect: { value: 1 }, uTime: { value: 0 },
-      uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
+      uGroupTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
       uBass: { value: 0 }, uHigh: { value: 0 },
     }
     const material = new three.ShaderMaterial({
@@ -114,6 +133,8 @@ export const noiseMachine = {
         uniforms.uContrast.value = values.contrast
         uniforms.uScale.value = values.scale
         uniforms.uTime.value += dt * values.speed
+        // Let performers speed up the texture without making the broad regions flicker.
+        uniforms.uGroupTime.value += dt * .72 * values.speed / (.70 + values.speed)
         // Only run two texture generators during the brief crossfade.
         const move = (value: number, target: number, step: number) =>
           value + Math.sign(target - value) * Math.min(Math.abs(target - value), step)
