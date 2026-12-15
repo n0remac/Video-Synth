@@ -1,0 +1,6 @@
+signalpaint.noremac.dev {
+    encode zstd gzip
+    @wled path /wled /wled/*
+    respond @wled 404
+    reverse_proxy 127.0.0.1:18085
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Signal Paint reverse tunnel to public Caddy
+After=network-online.target signal-paint.service
+Wants=network-online.target signal-paint.service
+[Service]
+ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -i %h/.ssh/signal_paint_tunnel_ed25519 -R 127.0.0.1:18085:127.0.0.1:18085 signal-paint-tunnel@165.227.55.254
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+[Install]
+WantedBy=default.target

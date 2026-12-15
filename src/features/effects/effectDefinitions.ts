@@ -1,5 +1,5 @@
 import type { VisualCvModulationSource, VisualCvTriggerSource, TriggeredCircleVisualCvRouting, VisualCvRouteSignal } from "../visualCv/visualCvTypes"
-import { getVisualCvModulationValue } from "../visualCv/visualCvLogic"
+import { getVisualCvModulationValue } from "../visualCv/visualCvLogic.ts"
 
 export type EffectId = "oscillator-stripes" | "wave-displacement" | "triggered-circles"
 export type EffectKind = "generator" | "filter" | "trigger"
