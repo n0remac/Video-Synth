@@ -1,3 +1,4 @@
+import { createPerformance } from "../features/performance/performanceState.mjs"
 import { randomBytes } from "node:crypto"
 
 const token = () => randomBytes(24).toString("base64url")
@@ -24,6 +25,7 @@ export function createShowRegistry() {
       controllerKey: token(),
       viewKey: token(),
       producer: null,
+      performance: createPerformance(),
       createdAt: Date.now(),
     }
     shows.set(show.id, show)

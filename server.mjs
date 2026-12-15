@@ -1,3 +1,4 @@
+import { readPerformance } from "./src/features/performance/performanceState.mjs"
 import { createServer } from "node:http"
 import { createShowRegistry, createShowStateStore } from "./src/server/showSessions.mjs"
 import next from "next"
@@ -1020,6 +1021,7 @@ app.prepare().then(async () => {
     }
 
     if (role === "stage" || role === "producer") {
+      if (show) socket.send(JSON.stringify({ type: "performance_state", performance: show.performance }))
       for (const { audioInstanceId } of getAudioInstanceSummaries(activeShowId)) {
         sendAudioSettingsSnapshot(socket, activeShowId, audioInstanceId)
       }
@@ -1049,6 +1051,23 @@ app.prepare().then(async () => {
       }
 
       user.lastSeenAt = now()
+
+      if (message?.type === "performance_update") {
+        if (show && role === "producer" && show.producer === socket) {
+          const performance = readPerformance(message.performance)
+          if (performance !== undefined) {
+            show.performance = performance
+            // Host applies changes locally; avoid echoing older drag samples back to it.
+            for (const [client, member] of clients) {
+              if (member.showId === activeShowId && member.role === "stage" && client.readyState === 1) {
+                client.send(JSON.stringify({ type: "performance_state", performance }))
+              }
+            }
+          }
+        }
+        return
+      }
+
 
       if ((role === "controller" || role === "producer") && isPointerMessage(message)) {
         broadcast(activeShowId, { ...message, userId: user.id, userRole: user.role })

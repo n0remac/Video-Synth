@@ -99,6 +99,8 @@ export class StageRenderRuntime {
 
   private readonly effects: StageEffects
 
+  private readonly pulseState = new Map<string, { level: number; last: number }>()
+
   private readonly effectRouteSettings = new Map<string, ReturnType<typeof resolveEffectSettings>>()
 
   private readonly audioRouteSettings = new Map<string, AudioCircleSettings>()
@@ -164,16 +166,21 @@ export class StageRenderRuntime {
       centerShape: normalizeAudioControlledShapeSettings(settings.centerShape),
     }
 
+    const previousPerformance = this.audioRouteSettings.get(audioInstanceId)?.performVisual
     this.audioRouteSettings.set(audioInstanceId, normalizedSettings)
     this.effectRouteSettings.set(audioInstanceId, resolveEffectSettings(settings.effects, settings.triggeredCircles ?? defaultTriggeredCircleRouting))
-    this.visualCvRouteStates.delete(audioInstanceId)
-    this.latestCvSignals.delete(audioInstanceId)
+    if (!normalizedSettings.performVisual || previousPerformance?.patch !== normalizedSettings.performVisual.patch) {
+      this.visualCvRouteStates.delete(audioInstanceId)
+      this.latestCvSignals.delete(audioInstanceId)
+      this.pulseState.delete(audioInstanceId)
+    }
     this.spiralMotion.receiveAudioSettings(audioInstanceId, normalizedSettings)
     this.centerShape.receiveAudioSettings(audioInstanceId, normalizedSettings)
   }
 
   removeAudioInstance(audioInstanceId: string) {
     this.audioRouteSettings.delete(audioInstanceId)
+    this.pulseState.delete(audioInstanceId)
     this.effectRouteSettings.delete(audioInstanceId)
     this.visualCvRouteStates.delete(audioInstanceId)
     this.latestCvSignals.delete(audioInstanceId)
@@ -189,6 +196,7 @@ export class StageRenderRuntime {
         return
       }
 
+      const perform = settings.performVisual
       const visualCvResult = updateVisualCvRouteSignal({
         routeSignal,
         settings: settings.visualCv ?? defaultVisualCvSettings,
@@ -213,6 +221,26 @@ export class StageRenderRuntime {
       this.spiralMotion.receiveVisualCvRouteSignal(visualCvSignal)
       this.centerShape.receiveVisualCvRouteSignal(visualCvSignal)
       this.ripplePaint.receiveAudioRouteSignal(routedRouteSignal)
+
+      if (perform?.patch === "pulse") {
+        const threshold = perform.pulseThreshold ?? .3
+        const previous = this.pulseState.get(routeSignal.audioInstanceId) ?? { level: 0, last: -Infinity }
+        const current = visualCvSignal.level
+        const triggered = (previous.level < threshold && current >= threshold) ||
+          (current >= threshold && visualCvSignal.riseAmount > .09 + threshold * .3)
+        const shouldSpawn = triggered && frame.timestamp - previous.last >= 200
+        this.pulseState.set(routeSignal.audioInstanceId, { level: current, last: shouldSpawn ? frame.timestamp : previous.last })
+        if (shouldSpawn) {
+          this.ripplePaint.receiveInput({
+            id: `pulse-${routeSignal.audioInstanceId}-${frame.timestamp}`,
+            userId: routeSignal.audioInstanceId,
+            x: 0, y: 0, speed: .5 + current * perform.response * 3.1, color: settings.circleColor,
+            intensity: Math.min(1, (perform.pulseIntensity ?? .65) + current * perform.response * .24),
+            lifetimeScale: Math.max(.25, 1.8 - (perform.pulseMotion ?? .7)),
+          })
+        }
+        return
+      }
 
       if (!effects["triggered-circles"].enabled || !isVisualCvTriggerActive(visualCvSignal, circleRouting.triggerSource)) {
         return
@@ -290,6 +318,7 @@ export class StageRenderRuntime {
   resetVisualCvRouteStates() {
     this.visualCvRouteStates.clear()
     this.latestCvSignals.clear()
+    this.pulseState.clear()
   }
 
   dispose() {
@@ -310,8 +339,9 @@ export class StageRenderRuntime {
     this.spiralMotion.update(dt)
     this.centerShape.update(dt)
     this.colorControl.update()
+    const performing = [...this.audioRouteSettings.values()].some((settings) => settings.performVisual)
     this.scene.background = new THREE.Color(
-      this.colorControl.resolveBackgroundColor(this.config.backgroundColor),
+      performing ? this.config.backgroundColor : this.colorControl.resolveBackgroundColor(this.config.backgroundColor),
     )
     this.effects.render(this.renderer, this.scene, this.camera)
   }

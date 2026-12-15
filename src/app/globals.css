@@ -2007,3 +2007,19 @@ canvas {
 }
 .dashboard-preview .dashboard-stage { touch-action: auto; }
 .dashboard-preview .stage-canvas { touch-action: none; }
+
+/* Only the canvas (and the invisible gesture plane) live inside the stage rectangle. */
+.stage-shell > .stage-canvas { display: block; width: 100%; height: 100%; }
+.stage-preview-canvas { position: relative; background: #000; overflow: hidden; border-radius: 8px; }
+.perform-surface { position: absolute; inset: 0; touch-action: none; user-select: none; }
+.dashboard-preview[data-hidden="true"] .stage-preview-canvas { display: none; }
+.dashboard-preview .stage-audio-control { position: static; }
+.perform-mode-select, .perform-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.perform-mode-select button, .perform-controls select { background: #171717; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 8px 10px; }
+.perform-mode-select button[aria-pressed="true"] { border-color: #ccc; }
+.perform-controls p { margin: 0; font-size: .9rem; }
+.perform-controls label { display: flex; align-items: center; gap: .6rem; }
+.perform-controls details { flex: 1 0 100%; }
+.perform-controls details p { margin: 6px 0; }
+.perform-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.perform-knobs label { display: grid; gap: 3px; }

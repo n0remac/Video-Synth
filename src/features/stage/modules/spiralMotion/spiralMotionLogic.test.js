@@ -332,3 +332,12 @@ test("spiral radius cv modulation affects screen-edge radius scale", () => {
   assertClose(radiusScale, 1.2)
   assertClose(transform.position.x, 1.2)
 })
+
+test("free-running performance spirals travel and spawn without microphone frames", () => {
+  const settings = { ...baseSettings, enabled: true, moveRate: 1, spawnRateHz: 2, pathCount: 3 }
+  const result = updateSpiralMotionRuntimeState({
+    dt: .75, settings, signal: null, state: createSpiralMotionRuntimeState(), freeRunning: true,
+  })
+  assert.equal(result.state.accumulatedPulse, .75)
+  assert.equal(result.state.instances.length, 6)
+})

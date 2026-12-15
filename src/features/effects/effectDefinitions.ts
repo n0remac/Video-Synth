@@ -38,9 +38,13 @@ export function createDefaultEffectSettings(routing: TriggeredCircleVisualCvRout
 }
 
 export function resolveEffectSettings(settings: SignalPaintEffectSettings | undefined, legacyRouting: TriggeredCircleVisualCvRouting): ResolvedEffects {
-  const numeric = Object.fromEntries(numericEffectDefinitions.map((definition) => [
-    definition.id, settings?.[definition.id] ?? numericDefaults(definition),
-  ])) as Record<NumericEffectId, NumericEffectSettings>
+  const numeric = Object.fromEntries(numericEffectDefinitions.map((definition) => {
+    const defaults = numericDefaults(definition)
+    const saved = settings?.[definition.id]
+    return [definition.id, saved
+      ? { ...saved, parameters: { ...defaults.parameters, ...saved.parameters } }
+      : defaults]
+  })) as Record<NumericEffectId, NumericEffectSettings>
   return {
     ...numeric,
     "triggered-circles": settings?.["triggered-circles"] ?? { enabled: true, routing: { ...legacyRouting } },
@@ -69,6 +73,7 @@ export function isSignalPaintEffectSettings(value: unknown): value is SignalPain
     if (typeof numeric.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(numeric.color) || typeof numeric.parameters !== "object" || numeric.parameters === null) return false
     for (const parameter of definition.parameters) {
       const setting = numeric.parameters[parameter.key]
+      if (setting === undefined) continue
       if (!setting || !Number.isFinite(setting.value) || setting.value < parameter.min || setting.value > parameter.max || !modulationSources.includes(setting.source) || !Number.isFinite(setting.amount) || setting.amount < -1 || setting.amount > 1) return false
     }
   }

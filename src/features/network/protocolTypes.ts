@@ -37,6 +37,15 @@ export type AudioTriggerMode = "manual" | "adaptive"
 
 export type AudioCircleSettings = {
   effects?: SignalPaintEffectSettings
+  // Local render overlay derived from validated performance state, not Studio settings.
+  performVisual?: {
+    patch: string
+    spin: number
+    response: number
+    pulseThreshold?: number
+    pulseIntensity?: number
+    pulseMotion?: number
+  }
   sampleStartPercent: number
   sampleEndPercent: number
   triggerMode: AudioTriggerMode

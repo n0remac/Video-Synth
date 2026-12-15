@@ -22,6 +22,7 @@ export function Dashboard() {
   const [error, setError] = useState("")
   const [panel, setPanel] = useState<Panel>("audio")
   const [previewVisible, setPreviewVisible] = useState(true)
+  const [studio, setStudio] = useState(false)
   const [copied, setCopied] = useState("")
 
   useEffect(() => {
@@ -118,10 +119,10 @@ export function Dashboard() {
             {previewVisible ? "Hide preview" : "Show preview"}
           </button>
         </div>
-        <StageView producer embedded />
+        <StageView producer embedded onStudioChange={setStudio} />
       </section>
 
-      <section className="dashboard-controls">
+      {studio && <section className="dashboard-controls">
         <div className="dashboard-section-title"><h2>Controllers</h2></div>
         <nav className="dashboard-tabs" aria-label="Controller panels">
           {(["audio", "draw", "color"] as const).map((name) => (
@@ -149,7 +150,7 @@ export function Dashboard() {
         {panel === "audio" && <AudioControllerView audioInstanceId="default" embedded />}
         {panel === "draw" && <DrawControllerView embedded />}
         {panel === "color" && <ColorControllerView embedded />}
-      </section>
+      </section>}
     </main>
   )
 }

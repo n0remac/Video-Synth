@@ -22,6 +22,8 @@ import {
 } from "@/features/songs/songAnalysisLogic"
 import type { SongAnalysis } from "@/features/songs/songTypes"
 import { normalizeAudioControlledShapeSettings } from "@/features/shapeGenerator/shapeGeneratorTypes"
+import { getPerformanceSettings, type Performance } from "../performance/patchSettings"
+import { readPerformance } from "../performance/performanceState.mjs"
 import { stageConfig } from "./stageConfig"
 import {
   createStageRenderBridge,
@@ -100,6 +102,9 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
   const socketRef = useRef<WebSocket | null>(null)
   const renderBridgeRef = useRef<StageRenderBridge | null>(null)
   const audioRouteSettingsRef = useRef(new Map<string, AudioCircleSettings>())
+  const studioSettingsRef = useRef(new Map<string, AudioCircleSettings>())
+  const performanceRef = useRef<Performance | null>(null)
+  const [performanceState, setPerformanceState] = useState<Performance | null>(null)
   const songAnalysisRef = useRef<SongAnalysis | null>(null)
   const songAudioRef = useRef<HTMLAudioElement | null>(null)
   const songAnimationFrameRef = useRef<number | null>(null)
@@ -423,11 +428,35 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
     ],
   )
 
+  const applyPerformance = useCallback((next: Performance | null) => {
+    const previous = performanceRef.current
+    performanceRef.current = next
+    setPerformanceState(next)
+    if (previous?.patch !== next?.patch) {
+      renderBridgeRef.current?.clear()
+      if (role === "stage" || role === "producer") {
+        canvasRef.current?.animate?.([{ opacity: .22 }, { opacity: 1 }], { duration: 180 })
+      }
+    }
+    studioSettingsRef.current.forEach((settings, id) => {
+      renderBridgeRef.current?.receiveAudioSettings(id, next ? getPerformanceSettings(settings, next) : settings)
+    })
+  }, [role])
+
+  const updatePerformance = useCallback((next: Performance | null) => {
+    const socket = socketRef.current
+    if (role !== "producer" || socket?.readyState !== WebSocket.OPEN) return
+    applyPerformance(next)
+    socket.send(JSON.stringify({ type: "performance_update", performance: next }))
+  }, [applyPerformance, role])
+
   const api = useMemo(
     () => ({
       audioRoutes,
       canvasRef,
       connectionStatus,
+      performanceState,
+      updatePerformance,
       sendAudioFrame,
       songTransport,
       stopSong,
@@ -435,6 +464,8 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
     [
       audioRoutes,
       connectionStatus,
+      performanceState,
+      updatePerformance,
       sendAudioFrame,
       songTransport,
       stopSong,
@@ -501,7 +532,16 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
           setConnectionStatus("connected")
           return
         }
-        const message = parseVisualizerMessage(String(event.data))
+        // Performance messages are a separate, small show-scoped protocol.
+        const raw = String(event.data)
+        if (raw.startsWith('{"type":"performance_state"')) {
+          try {
+            const next = readPerformance(JSON.parse(raw).performance)
+            if (next !== undefined) applyPerformance(next)
+          } catch { /* Invalid optional update. */ }
+          return
+        }
+        const message = parseVisualizerMessage(raw)
 
         if (!message) {
           return
@@ -516,7 +556,7 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
           renderBridge.receiveAudioFrame(message.frame)
         }
 
-        if (message.type === "pointer") {
+        if (message.type === "pointer" && !performanceRef.current) {
           renderBridge.receivePointer(message)
         }
 
@@ -556,7 +596,11 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
               index === existingIndex ? nextRoute : route,
             )
           })
-          renderBridge.receiveAudioSettings(message.audioInstanceId, normalizedSettings)
+          studioSettingsRef.current.set(message.audioInstanceId, normalizedSettings)
+          renderBridge.receiveAudioSettings(
+            message.audioInstanceId,
+            performanceRef.current ? getPerformanceSettings(normalizedSettings, performanceRef.current) : normalizedSettings,
+          )
         }
 
         if (message.type === "audio_settings_delete") {
@@ -565,6 +609,7 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
               (route) => route.audioInstanceId !== message.audioInstanceId,
             ),
           )
+          studioSettingsRef.current.delete(message.audioInstanceId)
           songRouteStatesRef.current.delete(message.audioInstanceId)
           renderBridge.removeAudioInstance(message.audioInstanceId)
         }
@@ -577,6 +622,7 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
     }
 
     function handlePointerDown(event: PointerEvent) {
+      if (performanceRef.current) return
       activeCanvas.setPointerCapture(event.pointerId)
       const next = getPointerCanvas(event, activeCanvas)
 
@@ -591,6 +637,7 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
     }
 
     function handlePointerMove(event: PointerEvent) {
+      if (performanceRef.current) return
       if (event.buttons === 0) {
         return
       }
@@ -645,7 +692,7 @@ export function useStageRuntime(role: "stage" | "producer" = "stage") {
       activeCanvas.removeEventListener("pointercancel", handlePointerUp)
       renderBridge.dispose()
     }
-  }, [role])
+  }, [role, applyPerformance, stopSongAnalysisLoop])
 
   return api
 }

@@ -143,3 +143,12 @@ keep runtime imports out of effect modules used by the settings UI. Generators
 draw into the scene; filters declare an explicit `order` and sample the prior
 pass. Wave Displacement runs before RGB Split. Numeric effects missing from old
 patches stay off. Triggered Circles still uses its separate event path.
+
+### Perform and Studio
+A new show opens in **Perform**. Choose Current, Pulse, Prism, Shape, or
+Spiral. The preview canvas has relative vertical drag zones: Intensity and
+Motion above, Color and Audio Response below. The center pair is patch-specific.
+The off-stage Knob guide labels every active zone and offers the same sliders for
+keyboard use. **Studio** keeps the full controls and does not overwrite its
+settings when you enter Perform. The view-only stage has no on-canvas status or
+controls and follows the host's patch over the existing show connection.

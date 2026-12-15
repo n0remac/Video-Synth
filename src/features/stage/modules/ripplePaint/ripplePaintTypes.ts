@@ -35,6 +35,7 @@ export type RippleInput = {
   speed: number
   color: string
   intensity?: number
+  lifetimeScale?: number
   audioMotion?: {
     audioInstanceId: string
     growOnRise: boolean

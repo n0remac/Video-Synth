@@ -44,7 +44,7 @@ export function createRipple(input: RippleInput): Ripple {
     maxRadius,
     opacity: 1,
     age: 0,
-    lifetime: baseLifetime + intensity * 0.8,
+    lifetime: (baseLifetime + intensity * 0.8) * (input.lifetimeScale ?? 1),
     color: input.color,
     audioMotion: audioMotion
       ? {

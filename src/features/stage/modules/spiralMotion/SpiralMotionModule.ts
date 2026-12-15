@@ -110,10 +110,16 @@ export class SpiralMotionModule implements StageModule {
 
     const state = this.getState(audioInstanceId)
     const signal = this.routeSignalsByInstanceId.get(audioInstanceId) ?? null
+    const perform = settings.performVisual
+    const motionSettings = perform?.patch === "spiral"
+      ? { ...settings.centerShape.spiralMotion,
+          spawnRateHz: settings.centerShape.spiralMotion.spawnRateHz * (1 + (signal?.riseAmount ?? 0) * perform.response * 2) }
+      : settings.centerShape.spiralMotion
     const result = updateSpiralMotionRuntimeState({
       dt,
-      settings: settings.centerShape.spiralMotion,
+      settings: motionSettings,
       signal,
+      freeRunning: perform?.patch === "spiral",
       state,
     })
 

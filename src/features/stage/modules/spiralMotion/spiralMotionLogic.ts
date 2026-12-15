@@ -257,19 +257,21 @@ export function updateSpiralMotionRuntimeState({
   settings,
   signal,
   state,
+  freeRunning = false,
 }: {
   dt: number
   settings: ShapeSpiralMotionSettings
   signal: VisualCvRouteSignal | null
   state: SpiralMotionRuntimeState
+  freeRunning?: boolean
 }): SpiralMotionUpdateResult {
   const elapsedSeconds = Math.max(dt, 0)
-  const frequencyHz = Math.max(signal?.frequencyHz ?? 0, 0)
+  const frequencyHz = freeRunning ? getSpiralMoveRate(settings) : Math.max(signal?.frequencyHz ?? 0, 0)
   const accumulatedPulse = state.accumulatedPulse + frequencyHz * elapsedSeconds
   const lastFrequencyHz =
     frequencyHz > 0 ? frequencyHz : state.lastFrequencyHz
   const pathDurationMs = getSpiralPathDurationMs(settings)
-  const moveAdvanceMs = getSpiralMovementAdvanceMs({
+  const moveAdvanceMs = freeRunning ? elapsedSeconds * millisecondsPerSecond * frequencyHz : getSpiralMovementAdvanceMs({
     dt,
     settings,
     signal,
@@ -306,11 +308,11 @@ export function updateSpiralMotionRuntimeState({
     spawnElapsedMs +=
       elapsedSeconds *
       millisecondsPerSecond *
-      getPulseSyncedAdvanceRate({
+      (freeRunning ? spawnRateHz : getPulseSyncedAdvanceRate({
         multiplier: spawnRateHz,
         signal,
         source: settings.spawnSource ?? "syncSine",
-      })
+      }))
 
     while (spawnElapsedMs >= millisecondsPerSecond) {
       spawnElapsedMs -= millisecondsPerSecond

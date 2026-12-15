@@ -396,9 +396,12 @@ export class CenterShapeModule implements StageModule {
     const signal =
       this.routeSignalsByInstanceId.get(this.activeAudioInstanceId ?? "") ?? null
 
-    if (!settings?.centerShape.enabled) {
-      return
+    if (!settings?.centerShape.enabled || settings.performVisual?.patch !== "shape") {
+      this.root.rotation.y = 0
+    } else {
+      this.root.rotation.y = (this.root.rotation.y + dt * settings.performVisual.spin * Math.PI / 180) % (Math.PI * 2)
     }
+    if (!settings?.centerShape.enabled) return
 
     const usesSpiralMotion =
       settings.centerShape.positionMode === "spiral" &&

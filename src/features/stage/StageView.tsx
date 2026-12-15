@@ -1,20 +1,26 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import { useAudioInputDevices } from "@/features/audio/useAudioInputDevices"
 import { useAudioAnalyser } from "@/features/audio/useAudioAnalyser"
 import { useStageRuntime } from "./useStageRuntime"
+import { PerformControls, PerformSurface } from "../performance/PerformanceControls"
+import { createPerformance } from "../performance/performanceState.mjs"
+import type { Performance } from "../performance/patchSettings"
 
 type StageViewProps = {
   producer?: boolean
   embedded?: boolean
+  onStudioChange?: (studio: boolean) => void
 }
 
-export function StageView({ producer = false, embedded = false }: StageViewProps) {
+export function StageView({ producer = false, embedded = false, onStudioChange }: StageViewProps) {
   const {
     audioRoutes,
     canvasRef,
     connectionStatus,
+    performanceState,
+    updatePerformance,
     sendAudioFrame,
     songTransport,
     stopSong,
@@ -24,6 +30,11 @@ export function StageView({ producer = false, embedded = false }: StageViewProps
     onFrame: sendAudioFrame,
   })
   const audioInputDevices = useAudioInputDevices()
+  const lastPerformance = useRef<Performance>(createPerformance())
+  useEffect(() => {
+    onStudioChange?.(performanceState === null)
+    if (performanceState) lastPerformance.current = performanceState
+  }, [performanceState, onStudioChange])
 
   useEffect(() => {
     if (connectionStatus === "blocked" && (audio.running || audio.status === "requesting")) {
@@ -47,12 +58,12 @@ export function StageView({ producer = false, embedded = false }: StageViewProps
     void audioInputDevices.refresh()
   }
 
+  if (!producer) {
+    return <main className="stage-shell"><canvas ref={canvasRef} className="stage-canvas" /></main>
+  }
+
   return (
-    <main className={embedded ? "stage-shell dashboard-stage" : "stage-shell"}>
-      <canvas ref={canvasRef} className="stage-canvas" />
-      <div className="stage-status" data-status={connectionStatus}>
-        {connectionStatus}
-      </div>
+    <div className={embedded ? "stage-host dashboard-stage" : "stage-host"}>
       {producer && (
         <div className="stage-audio-control">
           <button
@@ -77,6 +88,7 @@ export function StageView({ producer = false, embedded = false }: StageViewProps
               </option>
             ))}
           </select>
+          <span data-status={connectionStatus} role="status">{connectionStatus}</span>
           <span data-status={audio.status}>{audio.status}</span>
           {audio.error ? <span data-status="error">{audio.error}</span> : null}
           {audioInputDevices.error ? (
@@ -87,6 +99,19 @@ export function StageView({ producer = false, embedded = false }: StageViewProps
           </span>
         </div>
       )}
-    </main>
+      <nav className="perform-mode-select" aria-label="Show mode">
+        <button type="button" aria-pressed={performanceState !== null} disabled={connectionStatus !== "connected"}
+          onClick={() => updatePerformance(lastPerformance.current)}>Perform</button>
+        <button type="button" aria-pressed={performanceState === null} disabled={connectionStatus !== "connected"}
+          onClick={() => updatePerformance(null)}>Studio</button>
+      </nav>
+      <div className="stage-preview-canvas">
+        <canvas ref={canvasRef} className="stage-canvas" />
+        {performanceState && <PerformSurface performance={performanceState} update={updatePerformance}
+          disabled={connectionStatus !== "connected"} />}
+      </div>
+      {performanceState && <PerformControls performance={performanceState} update={updatePerformance}
+        disabled={connectionStatus !== "connected"} />}
+    </div>
   )
 }
