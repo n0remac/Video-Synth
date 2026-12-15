@@ -3,7 +3,7 @@ Description=Signal Paint public demo
 [Service]
 Type=simple
 WorkingDirectory=/media/pi/media1/Services/signal-paint/current
-Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=18085 SIGNAL_PAINT_DISABLE_WLED=1 NEXT_TELEMETRY_DISABLED=1
+Environment=NODE_ENV=production HOSTNAME=127.0.0.1 PORT=18085 SIGNAL_PAINT_PUBLIC_DEMO=1 NEXT_TELEMETRY_DISABLED=1
 ExecStart=/media/pi/media1/Services/signal-paint/runtime/node-v22.24.0-linux-arm64/bin/node server.mjs
 Restart=on-failure
 RestartSec=5

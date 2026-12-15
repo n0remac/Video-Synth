@@ -8,7 +8,8 @@ import {
   isWledSyncConfig,
 } from "./src/server/wledSync.mjs"
 
-const wledEnabled = process.env.SIGNAL_PAINT_DISABLE_WLED !== "1"
+const publicDemo = process.env.SIGNAL_PAINT_PUBLIC_DEMO === "1"
+const wledEnabled = !publicDemo && process.env.SIGNAL_PAINT_DISABLE_WLED !== "1"
 const dev = process.env.NODE_ENV !== "production"
 const hostname = process.env.HOSTNAME ?? "0.0.0.0"
 const port = Number.parseInt(process.env.PORT ?? "3000", 10)
@@ -777,6 +778,14 @@ app.prepare().then(async () => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname
     if (!wledEnabled && (path === "/wled" || path.startsWith("/wled/"))) {
       response.writeHead(404).end()
+      return
+    }
+    if (publicDemo && (path === "/songs" || path.startsWith("/songs/") || path === "/api/songs" || path.startsWith("/api/songs/"))) {
+      response.writeHead(404).end()
+      return
+    }
+    if (publicDemo && (path === "/api/audio-patches" || path.startsWith("/api/audio-patches/")) && !["GET", "HEAD"].includes(request.method)) {
+      response.writeHead(405, { Allow: "GET, HEAD" }).end()
       return
     }
     handle(request, response)

@@ -1,6 +1,11 @@
 signalpaint.noremac.dev {
     encode zstd gzip
-    @wled path /wled /wled/*
-    respond @wled 404
+    @private path /wled /wled/* /songs /songs/* /api/songs /api/songs/*
+    respond @private 404
+    @patchWrites {
+        path /api/audio-patches /api/audio-patches/*
+        not method GET HEAD
+    }
+    respond @patchWrites 405
     reverse_proxy 127.0.0.1:18085
 }

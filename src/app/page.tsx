@@ -13,8 +13,8 @@ export default function HomePage() {
           <Link href="/controller">Open controller</Link>
           <Link href="/color-controller">Open color</Link>
           <Link href="/audio-controller">Open audio</Link>
-          <Link href="/songs">Open songs</Link>
-          {process.env.SIGNAL_PAINT_DISABLE_WLED !== "1" && <Link href="/wled">Open WLED sync</Link>}
+          {process.env.SIGNAL_PAINT_PUBLIC_DEMO !== "1" && <Link href="/songs">Open songs</Link>}
+          {process.env.SIGNAL_PAINT_PUBLIC_DEMO !== "1" && process.env.SIGNAL_PAINT_DISABLE_WLED !== "1" && <Link href="/wled">Open WLED sync</Link>}
           <Link href="/shape-generator">Open shapes</Link>
         </nav>
       </section>
