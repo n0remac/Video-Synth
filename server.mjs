@@ -8,6 +8,7 @@ import {
   isWledSyncConfig,
 } from "./src/server/wledSync.mjs"
 
+const wledEnabled = process.env.SIGNAL_PAINT_DISABLE_WLED !== "1"
 const dev = process.env.NODE_ENV !== "production"
 const hostname = process.env.HOSTNAME ?? "0.0.0.0"
 const port = Number.parseInt(process.env.PORT ?? "3000", 10)
@@ -771,8 +772,13 @@ function isSongTransportUpdateMessage(message) {
 }
 
 app.prepare().then(async () => {
-  const wledSync = await createWledSyncRuntime()
+  const wledSync = wledEnabled ? await createWledSyncRuntime() : null
   const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname
+    if (!wledEnabled && (path === "/wled" || path.startsWith("/wled/"))) {
+      response.writeHead(404).end()
+      return
+    }
     handle(request, response)
   })
 
@@ -922,6 +928,10 @@ app.prepare().then(async () => {
 
   wss.on("connection", (socket, request) => {
     const role = getRole(request)
+    if (role === "wled" && !wledSync) {
+      socket.close(1008, "WLED disabled")
+      return
+    }
     const audioInstanceId = role === "audio" ? getAudioInstanceId(request) : undefined
     const color = userColors[clients.size % userColors.length]
     const user = {
@@ -978,7 +988,7 @@ app.prepare().then(async () => {
       }
     }
 
-    if (role === "wled") {
+    if (role === "wled" && wledSync) {
       socket.send(JSON.stringify(wledSync.getSnapshot()))
     }
 
@@ -1009,12 +1019,12 @@ app.prepare().then(async () => {
       }
 
       if (role === "stage" && isStageAudioFrameMessage(message)) {
-        wledSync.receiveFrame(user.id, message.frame, now())
+        wledSync?.receiveFrame(user.id, message.frame, now())
         broadcastStageAudioFrame({ ...message, timestamp: now() })
         return
       }
 
-      if (role === "wled" && isWledSyncUpdateMessage(message)) {
+      if (role === "wled" && wledSync && isWledSyncUpdateMessage(message)) {
         void wledSync
           .update(message.config, message.enabled)
           .then((snapshot) => {
@@ -1027,7 +1037,7 @@ app.prepare().then(async () => {
         return
       }
 
-      if (role === "wled" && isWledSyncTestMessage(message)) {
+      if (role === "wled" && wledSync && isWledSyncTestMessage(message)) {
         wledSync.startTest()
         broadcastToWledClients(wledSync.getSnapshot())
         return
@@ -1100,7 +1110,7 @@ app.prepare().then(async () => {
     socket.on("close", () => {
       clients.delete(socket)
       if (role === "stage") {
-        wledSync.removeStage(user.id)
+        wledSync?.removeStage(user.id)
       }
       if (role === "controller" || role === "audio") {
         broadcast({
@@ -1112,9 +1122,9 @@ app.prepare().then(async () => {
     })
   })
 
-  const wledStatusInterval = setInterval(() => {
+  const wledStatusInterval = wledSync ? setInterval(() => {
     broadcastToWledClients(wledSync.getSnapshot())
-  }, 250)
+  }, 250) : null
   let shuttingDown = false
 
   function shutdown() {
@@ -1124,7 +1134,7 @@ app.prepare().then(async () => {
 
     shuttingDown = true
     clearInterval(wledStatusInterval)
-    wledSync.close()
+    wledSync?.close()
     for (const client of clients.keys()) {
       client.terminate()
     }
