@@ -1,8 +1,9 @@
+import { createCloudWeather, stepCloudWeather } from "./cloudWeather.mjs"
 import type { NumericEffectDefinition } from "../../../effects/effectTypes"
 
 const fragmentShader = /* glsl */ `
 varying vec2 vUv;
-uniform vec3 uColor;
+uniform vec3 uColor, uCloudGather, uCloudGustForward, uCloudGustSide;
 uniform float uAspect, uTime, uGroupTime, uCloudTime, uTexture, uScale, uContrast, uBass, uHigh;
 
 float hash31(vec3 p) {
@@ -57,9 +58,19 @@ float cells(vec2 p) {
   return .16 + .74 * (1. - smoothstep(.015, .28, sqrt(next) - sqrt(nearest)))
        + .1 * (1. - smoothstep(0., .85, sqrt(nearest)));
 }
+vec3 weatherLanes(float crosswind) {
+  float below = 1. - smoothstep(-.42, -.04, crosswind);
+  float above = smoothstep(.04, .42, crosswind);
+  return vec3(below, 1. - below - above, above);
+}
 float cloudDensity(vec2 uv) {
   // A wind moves the entire density, while the three spatial scales evolve independently.
-  vec2 q = uv - uTime * vec2(.145, .052);
+  const vec2 forward = vec2(.941, .337);
+  const vec2 sideways = vec2(-.337, .941);
+  // The stored offsets are distances already traveled, not values from the current audio frame.
+  vec3 lanes = weatherLanes(dot(uv, sideways));
+  vec2 gust = forward * dot(lanes, uCloudGustForward) + sideways * dot(lanes, uCloudGustSide);
+  vec2 q = uv - gust - uTime * vec2(.145, .052);
   vec2 curl = sin(q.yx * vec2(5.4, 4.2) + vec2(uCloudTime * .71, -uCloudTime * .54));
   q += curl * .061;
   float body = evolvingField(q * vec2(3.0, 3.9) + vec2(12.7, 19.3), 7.35 + uCloudTime * .66);
@@ -67,7 +78,11 @@ float cloudDensity(vec2 uv) {
   float wisps = evolvingField(detail + vec2(23.6, 16.2), 18.56 + uCloudTime * .91);
   float fray = evolvingField(detail * 2.12 + vec2(7.8, 32.4), 55.34 + uCloudTime * 1.37);
   // Sum before applying a cutoff: detail can create a new wisp or break a bridge.
-  return .48 * body + .40 * wisps + .12 * fray;
+  float density = .48 * body + .40 * wisps + .12 * fray;
+  // Gather near-visible wisps and fill thin gaps rather than lifting the dark background uniformly.
+  float fringe = smoothstep(.29, .48, density) * (1. - smoothstep(.67, .85, density));
+  float local = .42 + .58 * evolvingField(q * 3.2 + vec2(38., 12.), 31.3 + uCloudTime * .40);
+  return density + dot(lanes, uCloudGather) * fringe * local;
 }
 vec3 shade(float raw, float coverage, float treble) {
   float value = clamp(.48 + (raw + treble - .48) * uContrast, 0., 1.);
@@ -77,9 +92,9 @@ vec3 shade(float raw, float coverage, float treble) {
 }
 vec3 materialAt(float kind, vec2 uv, vec2 p, vec2 bend, float treble) {
   if (kind > .5 && kind < 1.5) {
-    float density = cloudDensity(uv + bend * uBass * .095);
+    float density = cloudDensity(uv);
     // Cloud uses its own density for both color and silhouette; no shared group mask.
-    return shade(smoothstep(.37, .83, density), smoothstep(.46, .65, density), treble);
+    return shade(smoothstep(.37, .83, density), smoothstep(.46, .65, density), 0.);
   }
   float raw = kind < .5
     ? grain(p * 11. + vec2(43., 16.), uTime * 2.7) * .78 + .11
@@ -111,10 +126,14 @@ export const noiseMachine = {
     { key: "response", label: "Audio response", min: 0, max: 1, step: .01, defaultValue: .65, defaultSource: "smooth", defaultAmount: 0 },
   ],
   create({ three, scene, world }) {
+    let weather = createCloudWeather()
     const uniforms = {
       uColor: { value: new three.Color("#557fe8") }, uAspect: { value: 1 }, uTime: { value: 0 },
       uGroupTime: { value: 0 }, uCloudTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
       uBass: { value: 0 }, uHigh: { value: 0 },
+      uCloudGather: { value: new three.Vector3() },
+      uCloudGustForward: { value: new three.Vector3() },
+      uCloudGustSide: { value: new three.Vector3() },
     }
     const material = new three.ShaderMaterial({
       uniforms, transparent: true, depthWrite: false,
@@ -136,7 +155,10 @@ export const noiseMachine = {
       update({ enabled, color, values, audioBands }, dt) {
         const wasVisible = mesh.visible
         mesh.visible = enabled
-        if (!enabled) return
+        if (!enabled) {
+          weather = createCloudWeather()
+          return
+        }
         const target = Math.round(values.texture)
         const response = values.response
         uniforms.uColor.value.set(color)
@@ -151,6 +173,14 @@ export const noiseMachine = {
         const move = (value: number, target: number, step: number) =>
           value + Math.sign(target - value) * Math.min(Math.abs(target - value), step)
         uniforms.uTexture.value = wasVisible ? move(uniforms.uTexture.value, target, dt * 9) : target
+        // Other materials keep their existing mappings. When Cloud is not selected, its
+        // past gusts can coast but audio cannot start new weather in another texture.
+        const cloudResponse = target === 1 ? response : 0
+        stepCloudWeather(weather, audioBands?.bass ?? 0, audioBands?.high ?? 0, cloudResponse, dt)
+        const [a, b, c] = weather.lanes
+        uniforms.uCloudGather.value.set(a.density, b.density, c.density)
+        uniforms.uCloudGustForward.value.set(a.forward, b.forward, c.forward)
+        uniforms.uCloudGustSide.value.set(a.sideways, b.sideways, c.sideways)
         uniforms.uBass.value += ((audioBands?.bass ?? 0) * response - uniforms.uBass.value) * (1 - Math.exp(-dt * 11))
         uniforms.uHigh.value += ((audioBands?.high ?? 0) * response - uniforms.uHigh.value) * (1 - Math.exp(-dt * 17))
         if (!response || !wasVisible) uniforms.uBass.value = uniforms.uHigh.value = 0
