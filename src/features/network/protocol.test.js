@@ -5,6 +5,7 @@ import {
   createWledSyncTestMessage,
   createWledSyncUpdateMessage,
   getVisualizerSocketUrl,
+  setActiveShowAuth,
 } from "./protocol.ts"
 
 const defaultShapeMotionMapping = {
@@ -227,4 +228,29 @@ test("creates WLED sync control messages", () => {
       timestamp: 1001,
     },
   )
+})
+
+test("host and shared role links use the same show without changing capability", () => {
+  const originalWindow = globalThis.window
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      location: { protocol: "https:", host: "demo.example", search: "" },
+    },
+  })
+  try {
+    setActiveShowAuth("show-a", "host-key")
+    assert.equal(
+      getVisualizerSocketUrl("producer"),
+      "wss://demo.example/ws?role=producer&show=show-a&key=host-key",
+    )
+    globalThis.window.location.search = "?show=show-a&key=view-key"
+    assert.equal(
+      getVisualizerSocketUrl("stage"),
+      "wss://demo.example/ws?role=stage&show=show-a&key=view-key",
+    )
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window
+    else Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow })
+  }
 })

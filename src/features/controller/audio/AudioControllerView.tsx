@@ -1063,10 +1063,20 @@ function formatAudioFrameSource(frame: AudioAnalysisFrame | null) {
 
 type AudioControllerViewProps = {
   audioInstanceId: string
+  embedded?: boolean
 }
 
-export function AudioControllerView({ audioInstanceId }: AudioControllerViewProps) {
+export function AudioControllerView({ audioInstanceId, embedded = false }: AudioControllerViewProps) {
   const router = useRouter()
+  const [scopedShow, setScopedShow] = useState(false)
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem("signal-paint-show-auth") ?? "null")
+      setScopedShow(Boolean(new URLSearchParams(window.location.search).get("show") || saved?.show))
+    } catch {
+      setScopedShow(Boolean(new URLSearchParams(window.location.search).get("show")))
+    }
+  }, [])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const levelMotionCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const adaptiveTriggerRef = useRef<AdaptiveTriggerState | null>(null)
@@ -1565,7 +1575,7 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
 
   return (
     <main className="controller-shell audio-controller-shell">
-      <ControllerNav />
+      {!embedded && <ControllerNav />}
       <header className="controller-header">
         <div>
           <p className="eyebrow">Signal Paint</p>
@@ -1579,7 +1589,7 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
         </div>
       </header>
 
-      <section className="audio-instance-panel">
+      {!embedded && !scopedShow && <section className="audio-instance-panel">
         <label className="control-field">
           <span>
             Controller <strong>{audioInstanceId}</strong>
@@ -1626,7 +1636,7 @@ export function AudioControllerView({ audioInstanceId }: AudioControllerViewProp
         >
           {pendingDeletedAudioInstanceId === audioInstanceId ? "Deleting" : "Delete"}
         </button>
-      </section>
+      </section>}
 
       <section className="audio-spectrum-panel">
         <canvas ref={canvasRef} className="audio-spectrum-canvas" />

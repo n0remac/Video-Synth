@@ -15,7 +15,19 @@ export default function AudioControllerPage() {
   const router = useRouter()
 
   useEffect(() => {
-    router.replace(`/audio-controller/${createAudioInstanceId()}`)
+    const params = new URLSearchParams(window.location.search)
+    let show = params.get("show")
+    let key = params.get("key")
+    if (show && key) {
+      try { window.sessionStorage.setItem("signal-paint-show-auth", JSON.stringify({ show, key })) } catch { /* Storage may be disabled. */ }
+    } else {
+      try {
+        const saved = JSON.parse(window.sessionStorage.getItem("signal-paint-show-auth") ?? "null")
+        show = saved?.show
+        key = saved?.key
+      } catch { /* No saved show. */ }
+    }
+    router.replace(show && key ? `/audio-controller/default?show=${encodeURIComponent(show)}&key=${encodeURIComponent(key)}` : `/audio-controller/${createAudioInstanceId()}`)
   }, [router])
 
   return (

@@ -1,4 +1,5 @@
 import { createServer } from "node:http"
+import { createShowRegistry, createShowStateStore } from "./src/server/showSessions.mjs"
 import next from "next"
 import { WebSocketServer } from "ws"
 import { normalizeAudioInstanceId } from "./src/server/audioInstanceIds.mjs"
@@ -34,6 +35,7 @@ const clientRoles = new Set([
   "audio",
   "audio-patches",
   "stage",
+  "producer",
   "songs",
   "wled",
 ])
@@ -178,7 +180,9 @@ function createDefaultAudioCircleSettings() {
   }
 }
 
-const audioCircleSettingsByInstance = new Map()
+const showState = createShowStateStore()
+const showRegistry = createShowRegistry()
+const legacyShowId = "legacy"
 
 function now() {
   return Date.now()
@@ -188,45 +192,25 @@ function createUserId() {
   return `user-${Math.random().toString(36).slice(2, 9)}`
 }
 
-function getAudioCircleState(audioInstanceId) {
-  const existingState = audioCircleSettingsByInstance.get(audioInstanceId)
-
-  if (existingState) {
-    return existingState
-  }
-
-  const state = {
+function getAudioCircleState(showId, audioInstanceId) {
+  return showState.getOrCreate(showId, audioInstanceId, () => ({
     settings: createDefaultAudioCircleSettings(),
     updatedAt: now(),
-  }
+  }))
+}
 
-  audioCircleSettingsByInstance.set(audioInstanceId, state)
-
+function setAudioCircleSettings(showId, audioInstanceId, settings) {
+  const state = { settings, updatedAt: now() }
+  showState.set(showId, audioInstanceId, state)
   return state
 }
 
-function setAudioCircleSettings(audioInstanceId, settings) {
-  const state = {
-    settings,
-    updatedAt: now(),
-  }
-
-  audioCircleSettingsByInstance.set(audioInstanceId, state)
-
-  return state
+function deleteAudioCircleSettings(showId, audioInstanceId) {
+  showState.delete(showId, audioInstanceId)
 }
 
-function deleteAudioCircleSettings(audioInstanceId) {
-  audioCircleSettingsByInstance.delete(audioInstanceId)
-}
-
-function getAudioInstanceSummaries() {
-  return Array.from(audioCircleSettingsByInstance.entries())
-    .map(([audioInstanceId, state]) => ({
-      audioInstanceId,
-      updatedAt: state.updatedAt,
-    }))
-    .sort((left, right) => right.updatedAt - left.updatedAt)
+function getAudioInstanceSummaries(showId) {
+  return showState.summaries(showId)
 }
 
 function isFiniteNumber(value) {
@@ -776,6 +760,28 @@ app.prepare().then(async () => {
   const wledSync = wledEnabled ? await createWledSyncRuntime() : null
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname
+    if (path === "/api/show/new") {
+      if (request.method !== "POST") {
+        response.writeHead(405).end()
+        return
+      }
+      const existing = showRegistry.authorize(
+        request.headers["x-show-id"],
+        request.headers["x-show-key"],
+        "producer",
+      )
+      const show = existing ?? showRegistry.create()
+      response.writeHead(existing ? 200 : 201, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      }).end(JSON.stringify({
+        show: show.id,
+        hostKey: show.hostKey,
+        controllerKey: show.controllerKey,
+        viewKey: show.viewKey,
+      }))
+      return
+    }
     if (!wledEnabled && (path === "/wled" || path.startsWith("/wled/"))) {
       response.writeHead(404).end()
       return
@@ -791,7 +797,7 @@ app.prepare().then(async () => {
     handle(request, response)
   })
 
-  const wss = new WebSocketServer({ server, path: "/ws" })
+  const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 65536 })
   const clients = new Map()
 
   function getRole(request) {
@@ -807,8 +813,9 @@ app.prepare().then(async () => {
     return normalizeAudioInstanceId(url.searchParams.get("audioInstanceId"))
   }
 
-  function getTargetableUsers() {
+  function getTargetableUsers(showId) {
     return Array.from(clients.values())
+      .filter((client) => client.showId === showId)
       .filter((client) => client.role === "controller" || client.role === "audio")
       .map((client) => ({
         userId: client.id,
@@ -817,22 +824,23 @@ app.prepare().then(async () => {
       }))
   }
 
-  function broadcast(message) {
+  function broadcast(showId, message) {
     const payload = JSON.stringify(message)
 
-    for (const client of clients.keys()) {
-      if (client.readyState === 1) {
+    for (const [client, connectedUser] of clients) {
+      if (client.readyState === 1 && connectedUser.showId === showId) {
         client.send(payload)
       }
     }
   }
 
-  function broadcastToAudioInstance(audioInstanceId, message) {
+  function broadcastToAudioInstance(showId, audioInstanceId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
       if (
         client.readyState === 1 &&
+        connectedUser.showId === showId &&
         connectedUser.role === "audio" &&
         connectedUser.audioInstanceId === audioInstanceId
       ) {
@@ -841,12 +849,13 @@ app.prepare().then(async () => {
     }
   }
 
-  function broadcastToAudioClients(message) {
+  function broadcastToAudioClients(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
       if (
         client.readyState === 1 &&
+        connectedUser.showId === showId &&
         (connectedUser.role === "audio" || connectedUser.role === "audio-patches")
       ) {
         client.send(payload)
@@ -854,58 +863,58 @@ app.prepare().then(async () => {
     }
   }
 
-  function broadcastToAudioPatchClients(message) {
+  function broadcastToAudioPatchClients(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
-      if (client.readyState === 1 && connectedUser.role === "audio-patches") {
+      if (client.readyState === 1 && connectedUser.showId === showId && connectedUser.role === "audio-patches") {
         client.send(payload)
       }
     }
   }
 
-  function broadcastToStages(message) {
+  function broadcastToStages(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
-      if (client.readyState === 1 && connectedUser.role === "stage") {
+      if (client.readyState === 1 && connectedUser.showId === showId && (connectedUser.role === "stage" || connectedUser.role === "producer")) {
         client.send(payload)
       }
     }
   }
 
-  function broadcastToSongClients(message) {
+  function broadcastToSongClients(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
-      if (client.readyState === 1 && connectedUser.role === "songs") {
+      if (client.readyState === 1 && connectedUser.showId === showId && connectedUser.role === "songs") {
         client.send(payload)
       }
     }
   }
 
-  function broadcastToWledClients(message) {
+  function broadcastToWledClients(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
-      if (client.readyState === 1 && connectedUser.role === "wled") {
+      if (client.readyState === 1 && connectedUser.showId === showId && connectedUser.role === "wled") {
         client.send(payload)
       }
     }
   }
 
-  function broadcastStageAudioFrame(message) {
+  function broadcastStageAudioFrame(showId, message) {
     const payload = JSON.stringify(message)
 
     for (const [client, connectedUser] of clients) {
-      if (client.readyState === 1 && connectedUser.role !== "wled") {
+      if (client.readyState === 1 && connectedUser.showId === showId && connectedUser.role !== "wled") {
         client.send(payload)
       }
     }
   }
 
-  function sendAudioSettingsSnapshot(socket, audioInstanceId) {
-    const audioCircleState = getAudioCircleState(audioInstanceId)
+  function sendAudioSettingsSnapshot(socket, showId, audioInstanceId) {
+    const audioCircleState = getAudioCircleState(showId, audioInstanceId)
 
     socket.send(
       JSON.stringify({
@@ -917,35 +926,51 @@ app.prepare().then(async () => {
     )
   }
 
-  function sendAudioInstancesSnapshot(socket) {
+  function sendAudioInstancesSnapshot(socket, showId) {
     socket.send(
       JSON.stringify({
         type: "audio_instances_snapshot",
-        instances: getAudioInstanceSummaries(),
+        instances: getAudioInstanceSummaries(showId),
         timestamp: now(),
       }),
     )
   }
 
-  function broadcastAudioInstancesSnapshot() {
-    broadcastToAudioClients({
+  function broadcastAudioInstancesSnapshot(showId) {
+    broadcastToAudioClients(showId, {
       type: "audio_instances_snapshot",
-      instances: getAudioInstanceSummaries(),
+      instances: getAudioInstanceSummaries(showId),
       timestamp: now(),
     })
   }
 
   wss.on("connection", (socket, request) => {
     const role = getRole(request)
+    const url = new URL(request.url ?? "/ws", `http://${request.headers.host}`)
+    const showId = url.searchParams.get("show")
+    const show = showRegistry.authorize(showId, url.searchParams.get("key"), role)
+    if (!show && (publicDemo || showId)) {
+      socket.close(1008, "Invalid show role")
+      return
+    }
+    if (role === "producer" && (!show || !showRegistry.claimProducer(show, socket))) {
+      socket.close(1008, "Producer already connected")
+      return
+    }
+    const activeShowId = show?.id ?? legacyShowId
+    if (show) getAudioCircleState(activeShowId, "default")
     if (role === "wled" && !wledSync) {
       socket.close(1008, "WLED disabled")
       return
     }
-    const audioInstanceId = role === "audio" ? getAudioInstanceId(request) : undefined
+    const audioInstanceId = role === "audio"
+      ? (show ? "default" : getAudioInstanceId(request))
+      : undefined
     const color = userColors[clients.size % userColors.length]
     const user = {
       id: createUserId(),
       role,
+      showId: activeShowId,
       audioInstanceId,
       color,
       connectedAt: now(),
@@ -953,6 +978,9 @@ app.prepare().then(async () => {
     }
 
     clients.set(socket, user)
+    if (role === "producer") {
+      socket.send(JSON.stringify({ type: "producer_claimed" }))
+    }
 
     socket.send(
       JSON.stringify({
@@ -966,34 +994,34 @@ app.prepare().then(async () => {
     socket.send(
       JSON.stringify({
         type: "users_snapshot",
-        users: getTargetableUsers(),
+        users: getTargetableUsers(activeShowId),
         timestamp: now(),
       }),
     )
 
     if (role === "audio") {
-      sendAudioSettingsSnapshot(socket, user.audioInstanceId)
-      sendAudioInstancesSnapshot(socket)
-      broadcastToStages({
+      sendAudioSettingsSnapshot(socket, activeShowId, user.audioInstanceId)
+      sendAudioInstancesSnapshot(socket, activeShowId)
+      broadcastToStages(activeShowId, {
         type: "audio_settings_snapshot",
         audioInstanceId: user.audioInstanceId,
-        settings: getAudioCircleState(user.audioInstanceId).settings,
-        updatedAt: getAudioCircleState(user.audioInstanceId).updatedAt,
+        settings: getAudioCircleState(activeShowId, user.audioInstanceId).settings,
+        updatedAt: getAudioCircleState(activeShowId, user.audioInstanceId).updatedAt,
       })
-      broadcastAudioInstancesSnapshot()
+      broadcastAudioInstancesSnapshot(activeShowId)
     }
 
     if (role === "audio-patches") {
-      sendAudioInstancesSnapshot(socket)
+      sendAudioInstancesSnapshot(socket, activeShowId)
 
-      for (const audioInstanceId of audioCircleSettingsByInstance.keys()) {
-        sendAudioSettingsSnapshot(socket, audioInstanceId)
+      for (const { audioInstanceId } of getAudioInstanceSummaries(activeShowId)) {
+        sendAudioSettingsSnapshot(socket, activeShowId, audioInstanceId)
       }
     }
 
-    if (role === "stage") {
-      for (const audioInstanceId of audioCircleSettingsByInstance.keys()) {
-        sendAudioSettingsSnapshot(socket, audioInstanceId)
+    if (role === "stage" || role === "producer") {
+      for (const { audioInstanceId } of getAudioInstanceSummaries(activeShowId)) {
+        sendAudioSettingsSnapshot(socket, activeShowId, audioInstanceId)
       }
     }
 
@@ -1002,7 +1030,7 @@ app.prepare().then(async () => {
     }
 
     if (role === "controller" || role === "audio") {
-      broadcast({
+      broadcast(activeShowId, {
         type: "user_joined",
         userId: user.id,
         color: user.color,
@@ -1022,14 +1050,25 @@ app.prepare().then(async () => {
 
       user.lastSeenAt = now()
 
-      if (isPointerMessage(message)) {
-        broadcast({ ...message, userId: user.id, userRole: user.role })
+      if ((role === "controller" || role === "producer") && isPointerMessage(message)) {
+        broadcast(activeShowId, { ...message, userId: user.id, userRole: user.role })
         return
       }
 
-      if (role === "stage" && isStageAudioFrameMessage(message)) {
+      if ((role === "producer" || (!show && role === "stage")) && isStageAudioFrameMessage(message)) {
         wledSync?.receiveFrame(user.id, message.frame, now())
-        broadcastStageAudioFrame({ ...message, timestamp: now() })
+        const {
+          volume, low, mid, high, dominantBin, spectrum, source,
+          sequence, analysisRateHz, routes, wledAudio, timestamp,
+        } = message.frame
+        broadcastStageAudioFrame(activeShowId, {
+          type: "stage_audio_frame",
+          frame: {
+            volume, low, mid, high, dominantBin, spectrum, source,
+            sequence, analysisRateHz, routes, wledAudio, timestamp,
+          },
+          timestamp: now(),
+        })
         return
       }
 
@@ -1037,34 +1076,35 @@ app.prepare().then(async () => {
         void wledSync
           .update(message.config, message.enabled)
           .then((snapshot) => {
-            broadcastToWledClients(snapshot)
+            broadcastToWledClients(activeShowId, snapshot)
           })
           .catch((error) => {
             console.error("Unable to update WLED sync configuration:", error)
-            broadcastToWledClients(wledSync.getSnapshot())
+            broadcastToWledClients(activeShowId, wledSync.getSnapshot())
           })
         return
       }
 
       if (role === "wled" && wledSync && isWledSyncTestMessage(message)) {
         wledSync.startTest()
-        broadcastToWledClients(wledSync.getSnapshot())
+        broadcastToWledClients(activeShowId, wledSync.getSnapshot())
         return
       }
 
       if (role === "songs" && isSongCommandMessage(message)) {
-        broadcastToStages({ ...message, timestamp: now() })
+        broadcastToStages(activeShowId, { ...message, timestamp: now() })
         return
       }
 
       if (role === "stage" && isSongTransportUpdateMessage(message)) {
-        broadcastToSongClients({ ...message, timestamp: now() })
+        broadcastToSongClients(activeShowId, { ...message, timestamp: now() })
         return
       }
 
       if (
         (role === "audio" || role === "audio-patches") &&
         isAudioSettingsUpdateMessage(message) &&
+        (!show || message.audioInstanceId === "default") &&
         (role === "audio"
           ? normalizeAudioInstanceId(message.audioInstanceId) === user.audioInstanceId
           : normalizeAudioInstanceId(message.audioInstanceId) ===
@@ -1073,7 +1113,7 @@ app.prepare().then(async () => {
         const targetAudioInstanceId =
           role === "audio" ? user.audioInstanceId : message.audioInstanceId
         const audioCircleState = setAudioCircleSettings(
-          targetAudioInstanceId,
+          activeShowId, targetAudioInstanceId,
           message.settings,
         )
         const updateMessage = {
@@ -1084,15 +1124,15 @@ app.prepare().then(async () => {
           timestamp: audioCircleState.updatedAt,
         }
 
-        broadcastToAudioInstance(targetAudioInstanceId, updateMessage)
-        broadcastToAudioPatchClients(updateMessage)
-        broadcastToStages(updateMessage)
-        broadcastAudioInstancesSnapshot()
+        broadcastToAudioInstance(activeShowId, targetAudioInstanceId, updateMessage)
+        broadcastToAudioPatchClients(activeShowId, updateMessage)
+        broadcastToStages(activeShowId, updateMessage)
+        broadcastAudioInstancesSnapshot(activeShowId)
         return
       }
 
-      if (role === "audio" && isAudioSettingsDeleteMessage(message)) {
-        deleteAudioCircleSettings(message.audioInstanceId)
+      if (role === "audio" && isAudioSettingsDeleteMessage(message) && message.audioInstanceId === user.audioInstanceId && message.audioInstanceId !== "default") {
+        deleteAudioCircleSettings(activeShowId, message.audioInstanceId)
 
         const deleteMessage = {
           type: "audio_settings_delete",
@@ -1100,29 +1140,30 @@ app.prepare().then(async () => {
           timestamp: now(),
         }
 
-        broadcastToAudioClients(deleteMessage)
-        broadcastToStages(deleteMessage)
-        broadcastAudioInstancesSnapshot()
+        broadcastToAudioClients(activeShowId, deleteMessage)
+        broadcastToStages(activeShowId, deleteMessage)
+        broadcastAudioInstancesSnapshot(activeShowId)
         return
       }
 
-      if (isColorControlMessage(message)) {
-        broadcast({ ...message, userId: user.id, timestamp: now() })
+      if ((role === "color" || role === "controller" || role === "producer") && isColorControlMessage(message)) {
+        broadcast(activeShowId, { ...message, userId: user.id, timestamp: now() })
         return
       }
 
-      if (isClearStageMessage(message)) {
-        broadcast({ ...message, userId: user.id, timestamp: now() })
+      if ((role === "controller" || role === "producer") && isClearStageMessage(message)) {
+        broadcast(activeShowId, { ...message, userId: user.id, timestamp: now() })
       }
     })
 
     socket.on("close", () => {
       clients.delete(socket)
+      if (show) showRegistry.releaseProducer(show, socket)
       if (role === "stage") {
         wledSync?.removeStage(user.id)
       }
       if (role === "controller" || role === "audio") {
-        broadcast({
+        broadcast(activeShowId, {
           type: "user_left",
           userId: user.id,
           timestamp: now(),
@@ -1132,7 +1173,7 @@ app.prepare().then(async () => {
   })
 
   const wledStatusInterval = wledSync ? setInterval(() => {
-    broadcastToWledClients(wledSync.getSnapshot())
+    broadcastToWledClients(legacyShowId, wledSync.getSnapshot())
   }, 250) : null
   let shuttingDown = false
 

@@ -127,3 +127,9 @@ directly to one WLED IPv4 address. Settings are stored under
 `data/wled/config.json`, but output must be enabled again after each server
 restart. UDP has no receiver acknowledgement, so the page can confirm local
 packet output but cannot confirm delivery to the strip.
+
+## One dashboard show workflow
+
+Open `/` on the host device. Start Audio there to grant microphone access, choose an input, and use the embedded Audio, Draw, or Color panels. Hiding the preview or changing panels keeps the host capture mounted. The dashboard can open a view-only fullscreen Stage or a controller pop-out. Its separate **View Stage** and **Join as Controller** links can be shared with other devices; everyone with a link joins the same show. The host device can capture, control, and preview at once. Keep the host page in the foreground for live microphone input; screen lock and tab close are outside this workflow.
+
+Show links are capability links: treat them as private. They last while this server process is running. A server restart creates new show credentials and resets in-memory show settings. The dashboard stores its host link locally and reuses it while valid. Public demo shows use one default audio route and one server-authorized producer. Public mode continues to block WLED, song pages/uploads, and patch writes.

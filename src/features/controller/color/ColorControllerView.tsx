@@ -35,7 +35,7 @@ function getNormalizedPointer(element: HTMLElement, event: PointerEvent<HTMLElem
   }
 }
 
-export function ColorControllerView() {
+export function ColorControllerView({ embedded = false }: { embedded?: boolean } = {}) {
   const socket = useVisualizerSocket("color")
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   const [pointerDown, setPointerDown] = useState(false)
@@ -142,7 +142,7 @@ export function ColorControllerView() {
 
   return (
     <main className="controller-shell color-controller-shell">
-      <ControllerNav />
+      {!embedded && <ControllerNav />}
       <header className="controller-header">
         <div>
           <p className="eyebrow">Signal Paint</p>

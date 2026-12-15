@@ -1891,3 +1891,119 @@ canvas {
     grid-template-columns: 1fr;
   }
 }
+
+.dashboard-shell {
+  max-width: 1100px;
+  margin: auto;
+  padding: 14px;
+  display: grid;
+  gap: 14px;
+}
+
+.dashboard-header,
+.dashboard-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dashboard-header h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 5vw, 2.5rem);
+}
+
+.dashboard-actions,
+.dashboard-tabs,
+.dashboard-popout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dashboard-actions a,
+.dashboard-actions button,
+.dashboard-section-title button,
+.dashboard-tabs button,
+.dashboard-popout button {
+  min-height: 44px;
+  border: 1px solid #555;
+  border-radius: 8px;
+  background: #191919;
+  color: white;
+  padding: 10px 14px;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.dashboard-tabs button[data-active="true"] {
+  background: #00d1ff;
+  color: #050505;
+}
+
+.dashboard-preview,
+.dashboard-controls {
+  min-width: 0;
+  border: 1px solid #333;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.dashboard-section-title h2 {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+.dashboard-preview .dashboard-stage {
+  position: relative;
+  inset: auto;
+  height: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dashboard-preview .stage-audio-control {
+  position: static;
+  order: 0;
+  max-width: 100%;
+  padding: 8px;
+}
+
+.dashboard-preview .stage-canvas {
+  order: 1;
+  display: block;
+  width: 100%;
+  height: clamp(220px, 52vw, 360px);
+}
+
+.dashboard-preview .stage-status {
+  position: static;
+  order: 2;
+  align-self: flex-start;
+}
+
+.dashboard-preview[data-hidden="true"] .stage-canvas {
+  display: none;
+}
+
+.dashboard-controls > .controller-shell {
+  min-height: 0;
+}
+
+@media (max-width: 600px) {
+  .dashboard-actions > * {
+    flex: 1 1 100%;
+    text-align: center;
+  }
+
+  .dashboard-preview .stage-canvas {
+    height: 260px;
+  }
+}
+.dashboard-preview .dashboard-stage { touch-action: auto; }
+.dashboard-preview .stage-canvas { touch-action: none; }

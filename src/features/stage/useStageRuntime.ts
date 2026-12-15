@@ -29,7 +29,7 @@ import {
 } from "./render/stageRenderBridge"
 import type { StageRenderViewport } from "./render/stageRenderProtocol"
 
-type ConnectionStatus = "connecting" | "connected" | "disconnected"
+type ConnectionStatus = "connecting" | "connected" | "disconnected" | "blocked"
 
 const idleSongTransport: SongTransportUpdateMessage = {
   type: "song_transport_update",
@@ -95,7 +95,7 @@ function createLocalPointerMessage({
   }
 }
 
-export function useStageRuntime() {
+export function useStageRuntime(role: "stage" | "producer" = "stage") {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const renderBridgeRef = useRef<StageRenderBridge | null>(null)
@@ -474,87 +474,103 @@ export function useStageRuntime() {
 
     renderBridgeRef.current = renderBridge
 
-    const socket = new WebSocket(getVisualizerSocketUrl("stage"))
-    socketRef.current = socket
-    setConnectionStatus("connecting")
+    let socket: WebSocket
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let disposed = false
+    function connect() {
+      if (disposed) return
+      socket = new WebSocket(getVisualizerSocketUrl(role))
+      socketRef.current = socket
+      setConnectionStatus("connecting")
 
-    socket.addEventListener("open", () => {
-      setConnectionStatus("connected")
-    })
+      socket.addEventListener("open", () => {
+        if (role === "stage") setConnectionStatus("connected")
+      })
 
-    socket.addEventListener("close", () => {
-      setConnectionStatus("disconnected")
-    })
+      socket.addEventListener("close", (event) => {
+        setConnectionStatus(event.code === 1008 ? "blocked" : "disconnected")
+        if (!disposed && event.code !== 1008) reconnectTimer = setTimeout(connect, 1200)
+      })
 
-    socket.addEventListener("error", () => {
-      setConnectionStatus("disconnected")
-    })
+      socket.addEventListener("error", () => {
+        setConnectionStatus("disconnected")
+      })
 
-    socket.addEventListener("message", (event) => {
-      const message = parseVisualizerMessage(String(event.data))
+      socket.addEventListener("message", (event) => {
+        if (role === "producer" && String(event.data) === '{"type":"producer_claimed"}') {
+          setConnectionStatus("connected")
+          return
+        }
+        const message = parseVisualizerMessage(String(event.data))
 
-      if (!message) {
-        return
-      }
-
-      if (message.type === "song_command") {
-        songCommandHandlerRef.current?.(message)
-        return
-      }
-
-      if (message.type === "pointer") {
-        renderBridge.receivePointer(message)
-      }
-
-      if (message.type === "color_control") {
-        renderBridge.receiveColorControl(message)
-      }
-
-      if (message.type === "clear_stage") {
-        renderBridge.clear()
-      }
-
-      if (
-        message.type === "audio_settings_snapshot" ||
-        message.type === "audio_settings_update"
-      ) {
-        const normalizedSettings = {
-          ...message.settings,
-          centerShape: normalizeAudioControlledShapeSettings(
-            message.settings.centerShape,
-          ),
+        if (!message) {
+          return
         }
 
-        setAudioRoutes((currentRoutes) => {
-          const nextRoute = {
-            audioInstanceId: message.audioInstanceId,
-            settings: normalizedSettings,
+        if (message.type === "song_command") {
+          songCommandHandlerRef.current?.(message)
+          return
+        }
+
+        if (message.type === "stage_audio_frame" && role === "stage") {
+          renderBridge.receiveAudioFrame(message.frame)
+        }
+
+        if (message.type === "pointer") {
+          renderBridge.receivePointer(message)
+        }
+
+        if (message.type === "color_control") {
+          renderBridge.receiveColorControl(message)
+        }
+
+        if (message.type === "clear_stage") {
+          renderBridge.clear()
+        }
+
+        if (
+          message.type === "audio_settings_snapshot" ||
+          message.type === "audio_settings_update"
+        ) {
+          const normalizedSettings = {
+            ...message.settings,
+            centerShape: normalizeAudioControlledShapeSettings(
+              message.settings.centerShape,
+            ),
           }
-          const existingIndex = currentRoutes.findIndex(
-            (route) => route.audioInstanceId === message.audioInstanceId,
+
+          setAudioRoutes((currentRoutes) => {
+            const nextRoute = {
+              audioInstanceId: message.audioInstanceId,
+              settings: normalizedSettings,
+            }
+            const existingIndex = currentRoutes.findIndex(
+              (route) => route.audioInstanceId === message.audioInstanceId,
+            )
+
+            if (existingIndex === -1) {
+              return [...currentRoutes, nextRoute]
+            }
+
+            return currentRoutes.map((route, index) =>
+              index === existingIndex ? nextRoute : route,
+            )
+          })
+          renderBridge.receiveAudioSettings(message.audioInstanceId, normalizedSettings)
+        }
+
+        if (message.type === "audio_settings_delete") {
+          setAudioRoutes((currentRoutes) =>
+            currentRoutes.filter(
+              (route) => route.audioInstanceId !== message.audioInstanceId,
+            ),
           )
-
-          if (existingIndex === -1) {
-            return [...currentRoutes, nextRoute]
-          }
-
-          return currentRoutes.map((route, index) =>
-            index === existingIndex ? nextRoute : route,
-          )
-        })
-        renderBridge.receiveAudioSettings(message.audioInstanceId, normalizedSettings)
-      }
-
-      if (message.type === "audio_settings_delete") {
-        setAudioRoutes((currentRoutes) =>
-          currentRoutes.filter(
-            (route) => route.audioInstanceId !== message.audioInstanceId,
-          ),
-        )
-        songRouteStatesRef.current.delete(message.audioInstanceId)
-        renderBridge.removeAudioInstance(message.audioInstanceId)
-      }
-    })
+          songRouteStatesRef.current.delete(message.audioInstanceId)
+          renderBridge.removeAudioInstance(message.audioInstanceId)
+        }
+      })
+    }
+    connect()
 
     function handleResize() {
       renderBridge.resize(getStageViewport(activeCanvas))
@@ -602,19 +618,26 @@ export function useStageRuntime() {
       }
     }
 
+    const resizeObserver = new ResizeObserver(handleResize)
+    resizeObserver.observe(activeCanvas)
     window.addEventListener("resize", handleResize)
-    activeCanvas.addEventListener("pointerdown", handlePointerDown)
-    activeCanvas.addEventListener("pointermove", handlePointerMove)
-    activeCanvas.addEventListener("pointerup", handlePointerUp)
-    activeCanvas.addEventListener("pointercancel", handlePointerUp)
+    if (role === "producer") {
+      activeCanvas.addEventListener("pointerdown", handlePointerDown)
+      activeCanvas.addEventListener("pointermove", handlePointerMove)
+      activeCanvas.addEventListener("pointerup", handlePointerUp)
+      activeCanvas.addEventListener("pointercancel", handlePointerUp)
+    }
 
     return () => {
+      disposed = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       socket.close()
       socketRef.current = null
       renderBridgeRef.current = null
       stopSongAnalysisLoop()
       songAudioRef.current?.pause()
       songAudioRef.current = null
+      resizeObserver.disconnect()
       window.removeEventListener("resize", handleResize)
       activeCanvas.removeEventListener("pointerdown", handlePointerDown)
       activeCanvas.removeEventListener("pointermove", handlePointerMove)
@@ -622,7 +645,7 @@ export function useStageRuntime() {
       activeCanvas.removeEventListener("pointercancel", handlePointerUp)
       renderBridge.dispose()
     }
-  }, [])
+  }, [role])
 
   return api
 }

@@ -126,6 +126,12 @@ export function createSongTransportUpdateMessage(
   }
 }
 
+let activeShowAuth: { show: string; key: string } | null = null
+
+export function setActiveShowAuth(show: string, key: string) {
+  activeShowAuth = { show, key }
+}
+
 export function getVisualizerSocketUrl(
   role?: VisualizerClientRole,
   options: { audioInstanceId?: string } = {},
@@ -139,6 +145,37 @@ export function getVisualizerSocketUrl(
 
   if (role) {
     url.searchParams.set("role", role)
+  }
+
+  const pageParams = new URLSearchParams(window.location.search)
+  let show = pageParams.get("show")
+  let key = pageParams.get("key")
+  if (show && key) {
+    try {
+      window.sessionStorage.setItem(
+        "signal-paint-show-auth",
+        JSON.stringify({ show, key }),
+      )
+    } catch {
+      // Storage may be disabled.
+    }
+  } else if (activeShowAuth) {
+    show = activeShowAuth.show
+    key = activeShowAuth.key
+  } else {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem("signal-paint-show-auth") ?? "null")
+      show = saved?.show
+      key = saved?.key
+    } catch {
+      // A malformed saved link has no credentials.
+    }
+  }
+  show = show || activeShowAuth?.show || null
+  key = key || activeShowAuth?.key || null
+  if (show && key) {
+    url.searchParams.set("show", show)
+    url.searchParams.set("key", key)
   }
 
   if (role === "audio" && options.audioInstanceId) {

@@ -8,7 +8,7 @@ import { TouchPad } from "../shared/TouchPad"
 import { useVisualizerSocket } from "../shared/useVisualizerSocket"
 import { usePointerController } from "./usePointerController"
 
-export function DrawControllerView() {
+export function DrawControllerView({ embedded = false }: { embedded?: boolean } = {}) {
   const socket = useVisualizerSocket("controller")
   const [visualMode, setVisualMode] = useState<"circle" | "line">("circle")
   const [color, setColor] = useState(socket.assignedColor)
@@ -32,7 +32,7 @@ export function DrawControllerView() {
 
   return (
     <main className="controller-shell">
-      <ControllerNav />
+      {!embedded && <ControllerNav />}
       <header className="controller-header">
         <div>
           <p className="eyebrow">Signal Paint</p>

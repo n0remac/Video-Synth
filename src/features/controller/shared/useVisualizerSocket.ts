@@ -58,140 +58,153 @@ export function useVisualizerSocket(
   }, [options.onStageAudioFrame])
 
   useEffect(() => {
-    const socket = new WebSocket(
-      getVisualizerSocketUrl(role, { audioInstanceId }),
-    )
-    socketRef.current = socket
-    let ownUserId = "pending"
-    setStatus("connecting")
+    let socket: WebSocket
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let disposed = false
+    function connect() {
+      if (disposed) return
+      socket = new WebSocket(getVisualizerSocketUrl(role, { audioInstanceId }))
+      socketRef.current = socket
+      let ownUserId = "pending"
+      setStatus("connecting")
+      setUserId("pending")
+      setUsers([])
+      setAudioSettings(null)
+      setAudioSettingsByInstance({})
+      setAudioInstances([])
 
-    socket.addEventListener("open", () => {
-      setStatus("connected")
-    })
+      socket.addEventListener("open", () => {
+        setStatus("connected")
+      })
 
-    socket.addEventListener("close", () => {
-      setStatus("disconnected")
-    })
+      socket.addEventListener("close", (event) => {
+        setStatus("disconnected")
+        if (!disposed && event.code !== 1008) reconnectTimer = setTimeout(connect, 1200)
+      })
 
-    socket.addEventListener("error", () => {
-      setStatus("disconnected")
-    })
+      socket.addEventListener("error", () => {
+        setStatus("disconnected")
+      })
 
-    socket.addEventListener("message", (event) => {
-      const message = parseVisualizerMessage(String(event.data))
+      socket.addEventListener("message", (event) => {
+        const message = parseVisualizerMessage(String(event.data))
 
-      if (message?.type === "user_joined") {
-        const isOwnAssignment = ownUserId === "pending"
+        if (message?.type === "user_joined") {
+          const isOwnAssignment = ownUserId === "pending"
 
-        if (isOwnAssignment) {
-          ownUserId = message.userId
-        }
-
-        setUserId((currentUserId) => {
-          if (currentUserId === "pending") {
-            setAssignedColor(message.color)
-            return message.userId
+          if (isOwnAssignment) {
+            ownUserId = message.userId
           }
 
-          return currentUserId
-        })
-
-        if (role === "controller" || !isOwnAssignment) {
-          setUsers((currentUsers) => {
-            if (currentUsers.some((user) => user.userId === message.userId)) {
-              return currentUsers
+          setUserId((currentUserId) => {
+            if (currentUserId === "pending") {
+              setAssignedColor(message.color)
+              return message.userId
             }
 
-            return [
-              ...currentUsers,
-              {
-                userId: message.userId,
-                color: message.color,
-                role: message.role === "audio" ? "audio" : "controller",
-              },
-            ]
+            return currentUserId
           })
+
+          if (role === "controller" || !isOwnAssignment) {
+            setUsers((currentUsers) => {
+              if (currentUsers.some((user) => user.userId === message.userId)) {
+                return currentUsers
+              }
+
+              return [
+                ...currentUsers,
+                {
+                  userId: message.userId,
+                  color: message.color,
+                  role: message.role === "audio" ? "audio" : "controller",
+                },
+              ]
+            })
+          }
         }
-      }
 
-      if (message?.type === "users_snapshot") {
-        setUsers(message.users)
-      }
-
-      if (message?.type === "audio_settings_snapshot") {
-        setAudioSettingsByInstance((currentSettings) => ({
-          ...currentSettings,
-          [message.audioInstanceId]: message.settings,
-        }))
-
-        if (message.audioInstanceId === audioInstanceId) {
-          setAudioSettings(message.settings)
+        if (message?.type === "users_snapshot") {
+          setUsers(message.users)
         }
-      }
 
-      if (message?.type === "audio_settings_update") {
-        setAudioSettingsByInstance((currentSettings) => ({
-          ...currentSettings,
-          [message.audioInstanceId]: message.settings,
-        }))
+        if (message?.type === "audio_settings_snapshot") {
+          setAudioSettingsByInstance((currentSettings) => ({
+            ...currentSettings,
+            [message.audioInstanceId]: message.settings,
+          }))
 
-        if (message.audioInstanceId === audioInstanceId) {
-          setAudioSettings(message.settings)
+          if (message.audioInstanceId === audioInstanceId) {
+            setAudioSettings(message.settings)
+          }
         }
-      }
 
-      if (message?.type === "audio_instances_snapshot") {
-        setAudioInstances(message.instances)
-      }
+        if (message?.type === "audio_settings_update") {
+          setAudioSettingsByInstance((currentSettings) => ({
+            ...currentSettings,
+            [message.audioInstanceId]: message.settings,
+          }))
 
-      if (message?.type === "audio_settings_delete") {
-        setAudioInstances((currentInstances) =>
-          currentInstances.filter(
-            (instance) => instance.audioInstanceId !== message.audioInstanceId,
-          ),
-        )
-        setAudioSettingsByInstance((currentSettings) => {
-          const nextSettings = { ...currentSettings }
-
-          delete nextSettings[message.audioInstanceId]
-
-          return nextSettings
-        })
-
-        if (message.audioInstanceId === audioInstanceId) {
-          setAudioSettings(null)
+          if (message.audioInstanceId === audioInstanceId) {
+            setAudioSettings(message.settings)
+          }
         }
-      }
 
-      if (message?.type === "stage_audio_frame") {
-        onStageAudioFrameRef.current?.(message.frame)
-
-        if (
-          lastStageAudioFrameStateAtRef.current === 0 ||
-          message.frame.timestamp < lastStageAudioFrameStateAtRef.current ||
-          message.frame.timestamp - lastStageAudioFrameStateAtRef.current >= 100
-        ) {
-          lastStageAudioFrameStateAtRef.current = message.frame.timestamp
-          setStageAudioFrame(message.frame)
+        if (message?.type === "audio_instances_snapshot") {
+          setAudioInstances(message.instances)
         }
-      }
 
-      if (message?.type === "song_transport_update") {
-        setSongTransport(message)
-      }
+        if (message?.type === "audio_settings_delete") {
+          setAudioInstances((currentInstances) =>
+            currentInstances.filter(
+              (instance) => instance.audioInstanceId !== message.audioInstanceId,
+            ),
+          )
+          setAudioSettingsByInstance((currentSettings) => {
+            const nextSettings = { ...currentSettings }
 
-      if (message?.type === "wled_sync_snapshot") {
-        setWledSync(message)
-      }
+            delete nextSettings[message.audioInstanceId]
 
-      if (message?.type === "user_left") {
-        setUsers((currentUsers) =>
-          currentUsers.filter((user) => user.userId !== message.userId),
-        )
-      }
-    })
+            return nextSettings
+          })
+
+          if (message.audioInstanceId === audioInstanceId) {
+            setAudioSettings(null)
+          }
+        }
+
+        if (message?.type === "stage_audio_frame") {
+          onStageAudioFrameRef.current?.(message.frame)
+
+          if (
+            lastStageAudioFrameStateAtRef.current === 0 ||
+            message.frame.timestamp < lastStageAudioFrameStateAtRef.current ||
+            message.frame.timestamp - lastStageAudioFrameStateAtRef.current >= 100
+          ) {
+            lastStageAudioFrameStateAtRef.current = message.frame.timestamp
+            setStageAudioFrame(message.frame)
+          }
+        }
+
+        if (message?.type === "song_transport_update") {
+          setSongTransport(message)
+        }
+
+        if (message?.type === "wled_sync_snapshot") {
+          setWledSync(message)
+        }
+
+        if (message?.type === "user_left") {
+          setUsers((currentUsers) =>
+            currentUsers.filter((user) => user.userId !== message.userId),
+          )
+        }
+      })
+    }
+    connect()
 
     return () => {
+      disposed = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
       socket.close()
       socketRef.current = null
     }

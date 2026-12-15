@@ -12,6 +12,7 @@ export type VisualizerClientRole =
   | "audio"
   | "audio-patches"
   | "stage"
+  | "producer"
   | "songs"
   | "wled"
 

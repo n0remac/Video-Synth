@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createAudioAnalysisFrame } from "./audioAnalyserLogic"
+import { createCaptureLifecycle } from "./captureLifecycle.mjs"
 import type {
   AudioAnalyserStatus,
   AudioAnalysisFrame,
@@ -53,6 +54,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
   const animationFrameRef = useRef<number | null>(null)
   const workletNodeRef = useRef<AudioWorkletNode | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const lifecycleRef = useRef(createCaptureLifecycle())
   const routesRef = useRef<AudioWorkletRouteConfig[]>(options.routes ?? [])
   const fallbackRouteStatesRef = useRef(new Map<string, AudioRouteFollowerState>())
   const onFrameRef = useRef<UseAudioAnalyserOptions["onFrame"]>(
@@ -90,6 +92,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
   }, [options.onFrame])
 
   const stop = useCallback(() => {
+    lifecycleRef.current.stop()
     if (animationFrameRef.current !== null) {
       cancelAnimationFrame(animationFrameRef.current)
       animationFrameRef.current = null
@@ -121,8 +124,10 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
       return
     }
 
+    let lifecycle = 0
     try {
       stop()
+      lifecycle = lifecycleRef.current.begin()
       setError(null)
       setStatus("requesting")
 
@@ -140,6 +145,10 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
         audio: audioConstraints,
         video: false,
       })
+      if (!lifecycleRef.current.acceptStream(lifecycle, stream)) return
+      stream.getTracks().forEach((track) => track.addEventListener("ended", () => {
+        if (lifecycleRef.current.isCurrent(lifecycle)) stop()
+      }, { once: true }))
       const audioContext = new AudioContextConstructor()
       const source = audioContext.createMediaStreamSource(stream)
       streamRef.current = stream
@@ -151,6 +160,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
           "/worklets/audio-features-processor.js",
         )
 
+        if (!lifecycleRef.current.isCurrent(lifecycle)) return
         const workletNode = new AudioWorkletNode(
           audioContext,
           "signal-paint-audio-processor",
@@ -268,6 +278,8 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
 
       tick()
     } catch (caughtError) {
+      if (!lifecycleRef.current.isCurrent(lifecycle)) return
+      stop()
       setStatus("error")
       setError(
         caughtError instanceof Error

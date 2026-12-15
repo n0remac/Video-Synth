@@ -5,7 +5,12 @@ import { useAudioInputDevices } from "@/features/audio/useAudioInputDevices"
 import { useAudioAnalyser } from "@/features/audio/useAudioAnalyser"
 import { useStageRuntime } from "./useStageRuntime"
 
-export function StageView() {
+type StageViewProps = {
+  producer?: boolean
+  embedded?: boolean
+}
+
+export function StageView({ producer = false, embedded = false }: StageViewProps) {
   const {
     audioRoutes,
     canvasRef,
@@ -13,7 +18,7 @@ export function StageView() {
     sendAudioFrame,
     songTransport,
     stopSong,
-  } = useStageRuntime()
+  } = useStageRuntime(producer ? "producer" : "stage")
   const audio = useAudioAnalyser({
     routes: audioRoutes,
     onFrame: sendAudioFrame,
@@ -21,10 +26,13 @@ export function StageView() {
   const audioInputDevices = useAudioInputDevices()
 
   useEffect(() => {
+    if (connectionStatus === "blocked" && (audio.running || audio.status === "requesting")) {
+      audio.stop()
+    }
     if (songTransport.state === "playing" && audio.running) {
       audio.stop()
     }
-  }, [audio, songTransport.state])
+  }, [audio, connectionStatus, songTransport.state])
 
   async function toggleLiveInput() {
     if (audio.running) {
@@ -40,42 +48,45 @@ export function StageView() {
   }
 
   return (
-    <main className="stage-shell">
+    <main className={embedded ? "stage-shell dashboard-stage" : "stage-shell"}>
       <canvas ref={canvasRef} className="stage-canvas" />
       <div className="stage-status" data-status={connectionStatus}>
         {connectionStatus}
       </div>
-      <div className="stage-audio-control">
-        <button
-          type="button"
-          onClick={() => void toggleLiveInput()}
-          data-active={audio.running}
-        >
-          {audio.running ? "Stop Live Input" : "Start Live Input"}
-        </button>
-        <select
-          aria-label="Live audio input device"
-          value={audioInputDevices.selectedDeviceId}
-          disabled={audio.running || audioInputDevices.status === "not-supported"}
-          onChange={(event) => {
-            audioInputDevices.setSelectedDeviceId(event.target.value)
-          }}
-        >
-          {audioInputDevices.deviceOptions.map((device) => (
-            <option key={device.deviceId || "system-default"} value={device.deviceId}>
-              {device.label}
-            </option>
-          ))}
-        </select>
-        <span data-status={audio.status}>{audio.status}</span>
-        {audio.error ? <span data-status="error">{audio.error}</span> : null}
-        {audioInputDevices.error ? (
-          <span data-status="error">{audioInputDevices.error}</span>
-        ) : null}
-        <span data-status={songTransport.state}>
-          song {songTransport.state}
-        </span>
-      </div>
+      {producer && (
+        <div className="stage-audio-control">
+          <button
+            type="button"
+            onClick={() => void toggleLiveInput()}
+            data-active={audio.running}
+            disabled={connectionStatus !== "connected" && !audio.running}
+          >
+            {audio.running ? "Stop Audio" : "Start Audio"}
+          </button>
+          <select
+            aria-label="Live audio input device"
+            value={audioInputDevices.selectedDeviceId}
+            disabled={audio.running || audioInputDevices.status === "not-supported"}
+            onChange={(event) => {
+              audioInputDevices.setSelectedDeviceId(event.target.value)
+            }}
+          >
+            {audioInputDevices.deviceOptions.map((device) => (
+              <option key={device.deviceId || "system-default"} value={device.deviceId}>
+                {device.label}
+              </option>
+            ))}
+          </select>
+          <span data-status={audio.status}>{audio.status}</span>
+          {audio.error ? <span data-status="error">{audio.error}</span> : null}
+          {audioInputDevices.error ? (
+            <span data-status="error">{audioInputDevices.error}</span>
+          ) : null}
+          <span data-status={songTransport.state}>
+            song {songTransport.state}
+          </span>
+        </div>
+      )}
     </main>
   )
 }
