@@ -1,56 +1,39 @@
-import * as THREE from "three"
+import type { NumericEffectDefinition } from "../../../effects/effectTypes"
 
-export class WaveDisplacementModule {
-  private readonly target: THREE.WebGLRenderTarget
-  private readonly scene = new THREE.Scene()
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  private readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
-  private phase = 0
-  private speed = 0
-  enabled = false
-
-  constructor(width: number, height: number, pixelRatio: number) {
-    this.target = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true })
-    const material = new THREE.ShaderMaterial({
-      depthTest: false, depthWrite: false,
-      uniforms: { uTexture: { value: this.target.texture }, uAmplitude: { value: 0 }, uCount: { value: 12 }, uPhase: { value: 0 }, uAspect: { value: 1 } },
+export const waveDisplacement = { id: "wave-displacement", label: "Wave Displacement", kind: "filter", parameters: [
+    { key: "amplitude", label: "Displacement", min: 0, max: 0.12, step: 0.001, defaultValue: 0.025, defaultSource: "level", defaultAmount: 0.7 },
+    { key: "wavelength", label: "Wave count", min: 1, max: 40, step: 1, defaultValue: 12, defaultSource: "smooth", defaultAmount: 0.4 },
+    { key: "rate", label: "Wave speed", min: -5, max: 5, step: 0.05, defaultValue: 0.8, defaultSource: "syncSine", defaultAmount: 0.3 },
+  ],
+  order: 10,
+  create({ three }) {
+    let phase = 0
+    const material = new three.ShaderMaterial({
+      depthTest: false, depthWrite: false, toneMapped: false,
+      uniforms: { uInput: { value: null }, uAmplitude: { value: 0 }, uCount: { value: 12 }, uPhase: { value: 0 }, uAspect: { value: 1 } },
       vertexShader: "varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(position,1.0);}",
-      fragmentShader: `varying vec2 vUv; uniform sampler2D uTexture; uniform float uAmplitude; uniform float uCount; uniform float uPhase; uniform float uAspect;
-        void main(){float offset=sin(vUv.y*uCount*6.283185+uPhase)*uAmplitude/uAspect; vec2 uv=vec2(clamp(vUv.x+offset,0.0,1.0),vUv.y); gl_FragColor=texture2D(uTexture,uv);}`,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D uInput;
+        uniform float uAmplitude, uCount, uPhase, uAspect;
+        void main(){
+          float offset=sin(vUv.y*uCount*6.283185+uPhase)*uAmplitude/uAspect;
+          gl_FragColor=texture2D(uInput,vec2(clamp(vUv.x+offset,0.0,1.0),vUv.y));
+          #include <colorspace_fragment>
+        }`,
     })
-    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
-    this.scene.add(this.mesh)
-    this.resize(width, height, pixelRatio)
-  }
-
-  resize(width: number, height: number, pixelRatio: number) {
-    const ratio = Math.min(pixelRatio, 2)
-    this.target.setSize(Math.max(1, Math.floor(width * ratio)), Math.max(1, Math.floor(height * ratio)))
-    this.mesh.material.uniforms.uAspect.value = width / Math.max(height, 1)
-  }
-
-  setParameters({ enabled, amplitude, wavelength, rate }: { enabled: boolean; amplitude: number; wavelength: number; rate: number }) {
-    this.enabled = enabled
-    this.mesh.material.uniforms.uAmplitude.value = amplitude
-    this.mesh.material.uniforms.uCount.value = wavelength
-    this.speed = rate
-  }
-
-  update(dt: number) {
-    this.phase += this.speed * dt
-    this.mesh.material.uniforms.uPhase.value = this.phase
-  }
-
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-    renderer.setRenderTarget(this.target)
-    renderer.render(scene, camera)
-    renderer.setRenderTarget(null)
-    renderer.render(this.scene, this.camera)
-  }
-
-  dispose() {
-    this.target.dispose()
-    this.mesh.geometry.dispose()
-    this.mesh.material.dispose()
-  }
-}
+    return {
+      material,
+      setInput: (texture) => { material.uniforms.uInput.value = texture },
+      resize: ({ width, height }) => { material.uniforms.uAspect.value = Math.max(width, 1) / Math.max(height, 1) },
+      update({ enabled, values }, dt) {
+        if (!enabled) return
+        phase += values.rate * dt
+        material.uniforms.uAmplitude.value = values.amplitude
+        material.uniforms.uCount.value = values.wavelength
+        material.uniforms.uPhase.value = phase
+      },
+      dispose: () => material.dispose(),
+    }
+  },
+} as const satisfies NumericEffectDefinition

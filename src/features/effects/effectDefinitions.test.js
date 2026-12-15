@@ -4,7 +4,7 @@ import { createDefaultEffectSettings, effectDefinitions, isSignalPaintEffectSett
 import { defaultTriggeredCircleRouting } from "../visualCv/visualCvDefaults.ts"
 
 test("effect IDs and defaults remain stable for saved patches", () => {
-  assert.deepEqual(effectDefinitions.map(({ id }) => id), ["oscillator-stripes", "wave-displacement", "triggered-circles"])
+  assert.deepEqual(effectDefinitions.map(({ id }) => id), ["oscillator-stripes", "wave-displacement", "rgb-split", "triggered-circles"])
   const effects = createDefaultEffectSettings(defaultTriggeredCircleRouting)
   assert.equal(isSignalPaintEffectSettings(effects), true)
   assert.equal(effects["triggered-circles"].enabled, true)
@@ -34,4 +34,21 @@ test("CV mapping clips to parameter bounds", () => {
   const signal = { level: 1 }
   assert.equal(resolveParameter({ value: 0.1, source: "level", amount: 1 }, definition, signal), definition.max)
   assert.equal(resolveParameter({ value: 0, source: "level", amount: -1 }, definition, signal), definition.min)
+})
+
+test("a pre-RGB patch keeps enabled effects and defaults RGB Split off", () => {
+  const effects = createDefaultEffectSettings(defaultTriggeredCircleRouting)
+  effects["wave-displacement"].enabled = true
+  delete effects["rgb-split"]
+  assert.equal(isSignalPaintEffectSettings(effects), true)
+  const resolved = resolveEffectSettings(effects, defaultTriggeredCircleRouting)
+  assert.equal(resolved["wave-displacement"].enabled, true)
+  assert.equal(resolved["rgb-split"].enabled, false)
+  assert.equal(resolved["rgb-split"].parameters.separation.source, "rise")
+})
+
+test("RGB Split parameters must stay in the registered bounds", () => {
+  const effects = createDefaultEffectSettings(defaultTriggeredCircleRouting)
+  effects["rgb-split"].parameters.separation.value = 0.061
+  assert.equal(isSignalPaintEffectSettings(effects), false)
 })

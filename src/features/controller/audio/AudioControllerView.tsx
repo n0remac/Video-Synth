@@ -16,7 +16,7 @@ import type {
   AudioAnalysisFrame,
   AudioCircleSettings,
 } from "@/features/network/protocolTypes"
-import { createDefaultEffectSettings, effectDefinitions, modulationSources, resolveEffectSettings, type EffectId, type NumericEffectSettings } from "@/features/effects/effectDefinitions"
+import { createDefaultEffectSettings, effectDefinitions, modulationSources, resolveEffectSettings, type EffectId, type NumericEffectId, type NumericEffectSettings } from "@/features/effects/effectDefinitions"
 import { ColorPicker } from "../shared/ColorPicker"
 import { ControlSlider } from "../shared/ControlSlider"
 import { ControllerNav } from "../shared/ControllerNav"
@@ -1083,7 +1083,7 @@ export function AudioControllerView({ audioInstanceId, embedded = false }: Audio
   const levelMotionStateRef = useRef<AudioLevelMotionState | null>(null)
   const levelMotionHistoryRef = useRef<AudioLevelMotionHistorySample[]>([])
   const visualCvPreviewRef = useRef<VisualCvPreviewPanelHandle | null>(null)
-  const [selectedEffectId, setSelectedEffectId] = useState<EffectId>("oscillator-stripes")
+  const [selectedEffectId, setSelectedEffectId] = useState<EffectId>(effectDefinitions[0].id)
   const lastControllerStateUpdateAtRef = useRef(0)
   const resetCycleStartsRef = useRef<Partial<Record<ResetCycleName, number>>>(
     {},
@@ -1366,7 +1366,7 @@ export function AudioControllerView({ audioInstanceId, embedded = false }: Audio
     updateSettings({ visualCv })
   }
 
-  function updateNumericEffect(id: "oscillator-stripes" | "wave-displacement", patch: Partial<NumericEffectSettings>) {
+  function updateNumericEffect(id: NumericEffectId, patch: Partial<NumericEffectSettings>) {
     const effects = resolveEffectSettings(settings.effects, settings.triggeredCircles)
     updateSettings({ effects: { ...effects, [id]: { ...effects[id], ...patch } } })
   }
@@ -1796,8 +1796,9 @@ export function AudioControllerView({ audioInstanceId, embedded = false }: Audio
           const id = selectedEffectId
           const effect = resolveEffectSettings(settings.effects, settings.triggeredCircles)[id]
           const definition = effectDefinitions.find((item) => item.id === id)!
+          const colorControl = "colorControl" in definition ? definition.colorControl : undefined
           return <>
-            {id === "oscillator-stripes" ? <label className="control-field"><span>Stripe color</span><input type="color" value={effect.color} onChange={(event) => updateNumericEffect(id, { color: event.currentTarget.value })} /></label> : null}
+            {colorControl ? <label className="control-field"><span>{colorControl.label}</span><input type="color" value={effect.color} onChange={(event) => updateNumericEffect(id, { color: event.currentTarget.value })} /></label> : null}
             {definition.parameters.map((parameter) => {
               const current = effect.parameters[parameter.key]
               const setParameter = (patch: Partial<typeof current>) => updateNumericEffect(id, { parameters: { ...effect.parameters, [parameter.key]: { ...current, ...patch } } })

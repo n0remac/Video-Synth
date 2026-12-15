@@ -133,3 +133,13 @@ packet output but cannot confirm delivery to the strip.
 Open `/` on the host device. Start Audio there to grant microphone access, choose an input, and use the embedded Audio, Draw, or Color panels. Hiding the preview or changing panels keeps the host capture mounted. The dashboard can open a view-only fullscreen Stage or a controller pop-out. Its separate **View Stage** and **Join as Controller** links can be shared with other devices; everyone with a link joins the same show. The host device can capture, control, and preview at once. Keep the host page in the foreground for live microphone input; screen lock and tab close are outside this workflow.
 
 Show links are capability links: treat them as private. They last while this server process is running. A server restart creates new show credentials and resets in-memory show settings. The dashboard stores its host link locally and reuses it while valid. Public demo shows use one default audio route and one server-authorized producer. Public mode continues to block WLED, song pages/uploads, and patch writes.
+
+### Add a visual effect
+
+Add a module implementing `NumericEffectDefinition` and register it in
+`numericEffectDefinitions`. The registry supplies the controls, audio mappings,
+validation, and patch defaults. Effect factories receive the rendering context;
+keep runtime imports out of effect modules used by the settings UI. Generators
+draw into the scene; filters declare an explicit `order` and sample the prior
+pass. Wave Displacement runs before RGB Split. Numeric effects missing from old
+patches stay off. Triggered Circles still uses its separate event path.
