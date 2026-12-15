@@ -5,7 +5,9 @@ import { waveDisplacement } from "../stage/modules/waveDisplacement/WaveDisplace
 import { rgbSplit } from "../stage/modules/rgbSplit/RgbSplitModule.ts"
 import type { EffectParameterDefinition, NumericEffectDefinition } from "./effectTypes"
 
-export const numericEffectDefinitions = [oscillatorStripes, waveDisplacement, rgbSplit] as const
+import { noiseMachine } from "../stage/modules/noiseMachine/NoiseMachineModule.ts"
+
+export const numericEffectDefinitions = [oscillatorStripes, waveDisplacement, rgbSplit, noiseMachine] as const
 export type NumericEffectId = (typeof numericEffectDefinitions)[number]["id"]
 export type EffectId = NumericEffectId | "triggered-circles"
 export type EffectParameterSetting = { value: number; source: VisualCvModulationSource; amount: number }

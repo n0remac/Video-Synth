@@ -4,7 +4,7 @@ import { createDefaultEffectSettings, effectDefinitions, isSignalPaintEffectSett
 import { defaultTriggeredCircleRouting } from "../visualCv/visualCvDefaults.ts"
 
 test("effect IDs and defaults remain stable for saved patches", () => {
-  assert.deepEqual(effectDefinitions.map(({ id }) => id), ["oscillator-stripes", "wave-displacement", "rgb-split", "triggered-circles"])
+  assert.deepEqual(effectDefinitions.map(({ id }) => id), ["oscillator-stripes", "wave-displacement", "rgb-split", "noise-machine", "triggered-circles"])
   const effects = createDefaultEffectSettings(defaultTriggeredCircleRouting)
   assert.equal(isSignalPaintEffectSettings(effects), true)
   assert.equal(effects["triggered-circles"].enabled, true)
@@ -44,6 +44,7 @@ test("a pre-RGB patch keeps enabled effects and defaults RGB Split off", () => {
   const resolved = resolveEffectSettings(effects, defaultTriggeredCircleRouting)
   assert.equal(resolved["wave-displacement"].enabled, true)
   assert.equal(resolved["rgb-split"].enabled, false)
+  assert.equal(resolved["noise-machine"].enabled, false)
   assert.equal(resolved["rgb-split"].parameters.separation.source, "rise")
 })
 

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createPerformance, knobAt, patchIds, patches, readPerformance } from "./performanceState.mjs"
+import { createPerformance, knobAt, noiseTextureIndex, patchIds, patches, readPerformance } from "./performanceState.mjs"
 
-test("five known patches start with six bounded independent knob values", () => {
-  assert.deepEqual(patchIds, ["current", "pulse", "prism", "shape", "spiral"])
+test("six known patches start with six bounded independent knob values", () => {
+  assert.deepEqual(patchIds, ["current", "pulse", "prism", "shape", "spiral", "noise"])
   for (const id of patchIds) {
     const state = createPerformance(id)
     assert.deepEqual(readPerformance(state), state)
@@ -26,4 +26,10 @@ test("outer zones are stable and the unused center-right zone is inert", () => {
   assert.equal(knobAt(.6, .5, "pulse"), null)
   assert.equal(knobAt(.6, .5, "prism"), null)
   assert.equal(knobAt(.6, .5, "shape"), 5)
+  assert.equal(knobAt(.6, .5, "noise"), 5)
+})
+
+test("noise texture has three stable stops and opens on Cloud", () => {
+  assert.equal(noiseTextureIndex(createPerformance("noise").knobs[4]), 1)
+  assert.deepEqual([0, .24, .25, .5, .74, .75, 1].map(noiseTextureIndex), [0, 0, 1, 1, 1, 2, 2])
 })

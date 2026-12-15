@@ -2,7 +2,7 @@ import { createDefaultEffectSettings } from "../effects/effectDefinitions.ts"
 import type { AudioCircleSettings } from "../network/protocolTypes"
 import { createDefaultAudioControlledShapeSettings } from "../shapeGenerator/shapeGeneratorTypes"
 import { defaultTriggeredCircleRouting } from "../visualCv/visualCvDefaults"
-import type { readPerformance } from "./performanceState.mjs"
+import { noiseTextureIndex, type readPerformance } from "./performanceState.mjs"
 
 export type Performance = Exclude<ReturnType<typeof readPerformance>, null | undefined>
 
@@ -52,6 +52,19 @@ export function getPerformanceSettings(studio: AudioCircleSettings, performance:
       rgb.enabled = true
       rgb.parameters.separation = { value: intensity * .034, source: "rise", amount: response * .86 }
       rgb.parameters.spin = { value: motion * 105, source: "smooth", amount: 0 }
+    }
+  }
+
+  if (patch === "noise") {
+    const noise = effects["noise-machine"]
+    noise.enabled = true
+    noise.color = tint
+    const values = {
+      texture: noiseTextureIndex(left), scale: 18 * Math.pow(2 / 18, right),
+      contrast: .5 + intensity * 1.8, speed: motion * motion * 2.2, response,
+    }
+    for (const [key, value] of Object.entries(values)) {
+      noise.parameters[key] = { value, source: "smooth", amount: 0 }
     }
   }
 

@@ -1,15 +1,19 @@
-export const patchIds = ["current", "pulse", "prism", "shape", "spiral"]
+export const patchIds = ["current", "pulse", "prism", "shape", "spiral", "noise"]
 
 export const patches = {
   current: { label: "Current", description: "Stripes drift and bend with the music.", center: ["Stripe Density", "Wave Spacing"], defaults: [.46, .35, .50, .63, .37, .49] },
   pulse: { label: "Pulse", description: "Hits bloom into rings from the center.", center: ["Hit Threshold", null], defaults: [.55, .48, .22, .67, .40, .50] },
   prism: { label: "Prism", description: "Audio pulls colors apart at the edges.", center: ["Stripe Width", null], defaults: [.38, .33, .77, .69, .40, .50] },
   shape: { label: "Shape", description: "A single shape slowly turns and breathes.", center: ["Twist", "Taper"], defaults: [.48, .38, .46, .63, .50, .50] },
+  noise: { label: "Noise", description: "Play grain, clouds, or cells as the music bends the texture.", center: ["Texture", "Scale"], defaults: [.54, .32, .64, .66, .50, .54] },
   spiral: { label: "Spiral", description: "A stream of shapes winds across the screen.", center: ["Tightness", "Radius"], defaults: [.45, .40, .82, .58, .45, .55] },
 }
 
 export const sharedKnobs = ["Intensity", "Motion", "Color", "Audio Response"]
 export const clampKnob = (value) => Math.min(1, Math.max(0, value))
+
+export const noiseTextures = ["Grain", "Cloud", "Cells"]
+export const noiseTextureIndex = (knob) => Math.round(clampKnob(knob) * (noiseTextures.length - 1))
 
 export function createPerformance(patch = "current") {
   return { patch, knobs: [...patches[patch].defaults] }

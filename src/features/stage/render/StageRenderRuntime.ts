@@ -1,5 +1,6 @@
 "use client"
 
+import { getEffectAudioBands } from "../../effects/effectAudioBands"
 import * as THREE from "three"
 import type {
   AudioAnalysisFrame,
@@ -109,6 +110,8 @@ export class StageRenderRuntime {
 
   private readonly latestCvSignals = new Map<string, VisualCvRouteSignal>()
 
+  private recentEffectAudio?: { bands: ReturnType<typeof getEffectAudioBands>; receivedAt: number }
+
   private readonly loop: AnimationLoopHandle
 
   constructor({
@@ -189,6 +192,7 @@ export class StageRenderRuntime {
   }
 
   receiveAudioFrame(frame: AudioAnalysisFrame) {
+    this.recentEffectAudio = { bands: getEffectAudioBands(frame), receivedAt: performance.now() }
     frame.routes?.forEach((routeSignal: AudioRouteSignal) => {
       const settings = this.audioRouteSettings.get(routeSignal.audioInstanceId)
 
@@ -316,6 +320,7 @@ export class StageRenderRuntime {
   }
 
   resetVisualCvRouteStates() {
+    this.recentEffectAudio = undefined
     this.visualCvRouteStates.clear()
     this.latestCvSignals.clear()
     this.pulseState.clear()
@@ -333,7 +338,9 @@ export class StageRenderRuntime {
   }
 
   private update(dt: number) {
-    this.effects.update(this.effectRouteSettings, this.latestCvSignals, dt)
+    const audio = this.recentEffectAudio
+    const bands = audio && performance.now() - audio.receivedAt < 450 ? audio.bands : undefined
+    this.effects.update(this.effectRouteSettings, this.latestCvSignals, dt, bands)
     this.ripplePaint.update(dt)
     this.trailPaint.update(dt)
     this.spiralMotion.update(dt)

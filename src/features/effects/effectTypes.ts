@@ -12,7 +12,9 @@ export type EffectContext = {
   scene: THREE.Scene
   world: { worldWidth: number; worldHeight: number }
 }
+export type EffectAudioBands = Readonly<{ bass: number; high: number }>
 export type EffectFrame = {
+  audioBands?: EffectAudioBands
   enabled: boolean
   color: string
   values: Readonly<Record<string, number>>

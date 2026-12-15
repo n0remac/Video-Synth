@@ -1,6 +1,6 @@
 import * as THREE from "three"
 import { numericEffectDefinitions, resolveParameter, type NumericEffectId, type NumericEffectSettings } from "../../effects/effectDefinitions"
-import type { EffectContext, EffectRuntime, EffectViewport, NumericEffectDefinition } from "../../effects/effectTypes"
+import type { EffectAudioBands, EffectContext, EffectRuntime, EffectViewport, NumericEffectDefinition } from "../../effects/effectTypes"
 import type { VisualCvRouteSignal } from "../../visualCv/visualCvTypes"
 import { orderFilters, filterSteps } from "./filterOrder.ts"
 
@@ -57,6 +57,7 @@ export class StageEffects {
     routes: ReadonlyMap<string, Readonly<Record<NumericEffectId, NumericEffectSettings>>>,
     signals: ReadonlyMap<string, VisualCvRouteSignal>,
     dt: number,
+    audioBands?: EffectAudioBands,
   ) {
     for (const entry of this.entries) {
       let settings: NumericEffectSettings | undefined
@@ -79,7 +80,7 @@ export class StageEffects {
       const values = Object.fromEntries(entry.definition.parameters.map((parameter) => [
         parameter.key, resolveParameter(settings.parameters[parameter.key], parameter, signal),
       ]))
-      entry.runtime.update({ enabled: true, color: settings.color, values }, dt)
+      entry.runtime.update({ enabled: true, color: settings.color, values, audioBands }, dt)
     }
   }
 

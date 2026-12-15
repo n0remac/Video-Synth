@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, type PointerEvent } from "react"
-import { clampKnob, createPerformance, knobAt, patches, patchIds, sharedKnobs } from "./performanceState.mjs"
+import { clampKnob, createPerformance, knobAt, noiseTextureIndex, noiseTextures, patches, patchIds, sharedKnobs } from "./performanceState.mjs"
 import type { Performance } from "./patchSettings"
 
 type Props = { performance: Performance; update: (value: Performance) => void; disabled: boolean }
@@ -70,13 +70,22 @@ export function PerformControls({ performance, update, disabled }: Props) {
       <div className="perform-knobs">
         {names.map((name, index) => name ? (
           <label key={zones[index]}><span>{zones[index]} · {name}</span>
-            <input type="range" min={0} max={1} step={.01} value={performance.knobs[index]}
+            {performance.patch === "noise" && index === 4 ? (
+              <select value={noiseTextureIndex(performance.knobs[index])} disabled={disabled}
+                onChange={(event) => {
+                  const knobs = [...performance.knobs]
+                  knobs[index] = Number(event.currentTarget.value) / (noiseTextures.length - 1)
+                  update({ patch: performance.patch, knobs })
+                }}>
+                {noiseTextures.map((label, texture) => <option key={label} value={texture}>{label}</option>)}
+              </select>
+            ) : <input type="range" min={0} max={1} step={.01} value={performance.knobs[index]}
               disabled={disabled}
               onChange={(event) => {
                 const knobs = [...performance.knobs]
                 knobs[index] = event.currentTarget.valueAsNumber
                 update({ patch: performance.patch, knobs })
-              }} />
+              }} />}
           </label>
         ) : null)}
       </div>

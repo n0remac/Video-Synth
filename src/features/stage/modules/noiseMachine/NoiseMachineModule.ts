@@ -1,0 +1,132 @@
+import type { NumericEffectDefinition } from "../../../effects/effectTypes"
+
+const fragmentShader = /* glsl */ `
+varying vec2 vUv;
+uniform vec3 uColor;
+uniform float uAspect, uTime, uTexture, uScale, uContrast, uBass, uHigh;
+
+float hash31(vec3 p) {
+  p = fract(p * .1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+float field(vec2 p, float z) {
+  vec2 i = floor(p);
+  vec2 f = smoothstep(vec2(0.), vec2(1.), fract(p));
+  float a = hash31(vec3(i, z));
+  float b = hash31(vec3(i + vec2(1., 0.), z));
+  float c = hash31(vec3(i + vec2(0., 1.), z));
+  float d = hash31(vec3(i + vec2(1.), z));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float grain(vec2 p, float t) {
+  float phase = fract(t);
+  return mix(hash31(vec3(floor(p), floor(t))),
+             hash31(vec3(floor(p), floor(t) + 1.)), smoothstep(0., 1., phase));
+}
+float cells(vec2 p) {
+  vec2 square = floor(p);
+  vec2 f = fract(p);
+  float nearest = 9., next = 9.;
+  for (int y = -1; y <= 1; ++y) {
+    for (int x = -1; x <= 1; ++x) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 id = square + g;
+      vec2 seed = .23 + .54 * vec2(hash31(vec3(id, 53.)), hash31(vec3(id, 79.)));
+      vec2 delta = g + seed - f;
+      float d = dot(delta, delta);
+      next = min(next, max(nearest, d));
+      nearest = min(nearest, d);
+    }
+  }
+  return .16 + .74 * (1. - smoothstep(.015, .28, sqrt(next) - sqrt(nearest)))
+       + .1 * (1. - smoothstep(0., .85, sqrt(nearest)));
+}
+float textureAt(float kind, vec2 p) {
+  if (kind < .5) {
+    return grain(p * 11. + vec2(43., 16.), uTime * 2.7) * .78 + .11;
+  }
+  if (kind < 1.5) {
+    return .54 * field(p, 3.) + .27 * field(p * 2.03 + 11., 11.)
+         + .14 * field(p * 4.09 - 5., 17.) + .05 * field(p * 8.15, 29.);
+  }
+  return cells(p * 1.15);
+}
+void main() {
+  vec2 uv = (vUv - .5) * vec2(uAspect, 1.);
+  vec2 drift = uTime * vec2(.32, -.19);
+  // Broad displacement is measured in screen space, independently of texture scale.
+  vec2 bend = sin(uv.yx * vec2(8., 6.) + vec2(uTime, -uTime * .83));
+  vec2 p = (uv + bend * (.017 + uBass * .095)) * uScale + drift;
+  float first = floor(uTexture);
+  float raw = textureAt(first, p);
+  float blend = fract(uTexture);
+  if (blend > .002) raw = mix(raw, textureAt(first + 1., p), blend);
+  if (uHigh > .001) raw += uHigh * (grain(p * 15. + 27., uTime * 2.7) - .5) * .31;
+  float value = clamp(.48 + (raw - .48) * uContrast, 0., 1.);
+  vec3 dark = uColor * .045 + vec3(.007, .008, .016);
+  vec3 light = mix(uColor, vec3(1.), value * value * .58);
+  gl_FragColor = vec4(mix(dark, light, value), 1.);
+  #include <colorspace_fragment>
+}
+`
+
+export const noiseMachine = {
+  id: "noise-machine", label: "Noise", kind: "generator",
+  colorControl: { label: "Noise color", defaultValue: "#557fe8" },
+  parameters: [
+    { key: "texture", label: "Texture (Grain / Cloud / Cells)", min: 0, max: 2, step: 1, defaultValue: 1, defaultSource: "smooth", defaultAmount: 0 },
+    { key: "scale", label: "Texture scale", min: 2, max: 18, step: .1, defaultValue: 5, defaultSource: "smooth", defaultAmount: 0 },
+    { key: "contrast", label: "Contrast", min: .5, max: 2.3, step: .01, defaultValue: 1.35, defaultSource: "smooth", defaultAmount: 0 },
+    { key: "speed", label: "Motion speed", min: 0, max: 2.2, step: .01, defaultValue: .37, defaultSource: "smooth", defaultAmount: 0 },
+    { key: "response", label: "Audio response", min: 0, max: 1, step: .01, defaultValue: .65, defaultSource: "smooth", defaultAmount: 0 },
+  ],
+  create({ three, scene, world }) {
+    const uniforms = {
+      uColor: { value: new three.Color("#557fe8") }, uAspect: { value: 1 }, uTime: { value: 0 },
+      uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
+      uBass: { value: 0 }, uHigh: { value: 0 },
+    }
+    const material = new three.ShaderMaterial({
+      uniforms, transparent: true, depthWrite: false,
+      vertexShader: "varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
+      fragmentShader,
+    })
+    const mesh = new three.Mesh(new three.PlaneGeometry(1, 1), material)
+    mesh.position.z = -1.05
+    mesh.renderOrder = -110
+    mesh.visible = false
+    scene.add(mesh)
+    const resize = () => {
+      mesh.scale.set(world.worldWidth * 1.2, world.worldHeight * 1.2, 1)
+      uniforms.uAspect.value = world.worldWidth / Math.max(.001, world.worldHeight)
+    }
+    resize()
+    return {
+      resize,
+      update({ enabled, color, values, audioBands }, dt) {
+        const wasVisible = mesh.visible
+        mesh.visible = enabled
+        if (!enabled) return
+        const target = Math.round(values.texture)
+        const response = values.response
+        uniforms.uColor.value.set(color)
+        uniforms.uContrast.value = values.contrast
+        uniforms.uScale.value = values.scale
+        uniforms.uTime.value += dt * values.speed
+        // Only run two texture generators during the brief crossfade.
+        const move = (value: number, target: number, step: number) =>
+          value + Math.sign(target - value) * Math.min(Math.abs(target - value), step)
+        uniforms.uTexture.value = wasVisible ? move(uniforms.uTexture.value, target, dt * 9) : target
+        uniforms.uBass.value += ((audioBands?.bass ?? 0) * response - uniforms.uBass.value) * (1 - Math.exp(-dt * 11))
+        uniforms.uHigh.value += ((audioBands?.high ?? 0) * response - uniforms.uHigh.value) * (1 - Math.exp(-dt * 17))
+        if (!response || !wasVisible) uniforms.uBass.value = uniforms.uHigh.value = 0
+      },
+      dispose() {
+        mesh.removeFromParent()
+        mesh.geometry.dispose()
+        material.dispose()
+      },
+    }
+  },
+} as const satisfies NumericEffectDefinition

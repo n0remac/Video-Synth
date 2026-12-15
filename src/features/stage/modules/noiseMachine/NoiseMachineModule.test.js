@@ -1,0 +1,38 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import * as three from "three"
+import { noiseMachine } from "./NoiseMachineModule.ts"
+
+test("Noise renders the requested texture and separates audio gestures", () => {
+  const scene = new three.Scene()
+  const world = { worldWidth: 16, worldHeight: 9 }
+  const runtime = noiseMachine.create({ three, scene, world })
+  const mesh = scene.children[0]
+  const u = mesh.material.uniforms
+  const frame = {
+    enabled: true, color: "#557fe8",
+    values: { texture: 1, scale: 5, contrast: 1.35, speed: 0, response: 1 },
+    audioBands: { bass: 1, high: 0 },
+  }
+  runtime.update(frame, .05)
+  assert.ok(mesh.visible)
+  assert.equal(u.uTexture.value, 1)
+  runtime.update(frame, .05)
+  assert.ok(u.uBass.value > .4)
+  assert.equal(u.uHigh.value, 0)
+  assert.equal(u.uTime.value, 0)
+  const next = { ...frame, values: { ...frame.values, texture: 2 }, audioBands: { bass: 0, high: 1 } }
+  runtime.update(next, .05)
+  assert.ok(u.uTexture.value > 1 && u.uTexture.value < 2)
+  assert.ok(u.uHigh.value > .5)
+  assert.ok(u.uBass.value < .4)
+  for (let i = 0; i < 4; i++) runtime.update(next, .05)
+  assert.equal(u.uTexture.value, 2)
+  runtime.update({ ...next, values: { ...next.values, response: 0 } }, .05)
+  assert.equal(u.uBass.value, 0)
+  assert.equal(u.uHigh.value, 0)
+  runtime.update({ enabled: false, color: "#ffffff", values: {} }, .05)
+  assert.equal(mesh.visible, false)
+  runtime.dispose()
+  assert.equal(scene.children.length, 0)
+})
