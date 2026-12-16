@@ -1,13 +1,13 @@
 "use client"
 
 import { useEffect, useRef, type PointerEvent } from "react"
-import { clampKnob, createPerformance, knobAt, noiseTextureIndex, noiseTextures, patches, patchIds, sharedKnobs } from "./performanceState.mjs"
+import { clampKnob, createPerformance, knobAt, noiseTextureIndex, noiseTextures, patches, patchIds, performanceGesture, sharedKnobs } from "./performanceState.mjs"
 import type { Performance } from "./patchSettings"
 
 type Props = { performance: Performance; update: (value: Performance) => void; disabled: boolean }
 
-export function PerformSurface({ performance, update, disabled }: Props) {
-  const drag = useRef<{ id: number; index: number; start: number; y: number; height: number } | null>(null)
+export function PerformSurface({ performance, update, disabled, switchPatch }: Props & { switchPatch?: (direction: number) => void }) {
+  const drag = useRef<{ id: number; index: number | null; start: number; x: number; y: number; height: number; gesture: "swipe" | "knob" | null } | null>(null)
   const pending = useRef<Performance | null>(null)
   const scheduled = useRef(0)
 
@@ -24,14 +24,17 @@ export function PerformSurface({ performance, update, disabled }: Props) {
     if (disabled || drag.current || event.button !== 0) return
     const rect = event.currentTarget.getBoundingClientRect()
     const index = knobAt((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height, performance.patch)
-    if (index === null) return
+    if (index === null && !switchPatch) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { id: event.pointerId, index, start: performance.knobs[index], y: event.clientY, height: Math.max(100, rect.height * .72) }
+    drag.current = { id: event.pointerId, index, start: index === null ? 0 : performance.knobs[index], x: event.clientX, y: event.clientY,
+      height: Math.max(100, Math.min(switchPatch ? 480 : Infinity, rect.height * .72)), gesture: switchPatch ? null : "knob" }
   }
 
   function move(event: PointerEvent<HTMLDivElement>) {
     const active = drag.current
     if (disabled || !active || active.id !== event.pointerId) return
+    active.gesture ??= performanceGesture(event.clientX - active.x, event.clientY - active.y)
+    if (active.gesture !== "knob" || active.index === null) return
     const value = clampKnob(active.start + (active.y - event.clientY) / active.height)
     const knobs = [...performance.knobs]
     knobs[active.index] = value
@@ -46,7 +49,13 @@ export function PerformSurface({ performance, update, disabled }: Props) {
   }
 
   function end(event: PointerEvent<HTMLDivElement>) {
-    if (drag.current?.id === event.pointerId) drag.current = null
+    const active = drag.current
+    if (active?.id !== event.pointerId) return
+    drag.current = null
+    const dx = event.clientX - active.x
+    if (!disabled && event.type === "pointerup" && active.gesture === "swipe" && Math.abs(dx) >= 44) {
+      switchPatch?.(dx < 0 ? 1 : -1)
+    }
   }
 
   return <div className="perform-surface" aria-hidden="true" onPointerDown={begin}

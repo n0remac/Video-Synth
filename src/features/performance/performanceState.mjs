@@ -34,3 +34,14 @@ export function knobAt(x, y, patch) {
   }
   return (y < .5 ? 0 : 2) + (x < .5 ? 0 : 1)
 }
+
+
+export function adjacentPatch(patch, direction) {
+  const index = patchIds.indexOf(patch)
+  return patchIds[(index + Math.sign(direction) + patchIds.length) % patchIds.length]
+}
+
+export function performanceGesture(dx, dy) {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return null
+  return Math.abs(dx) > Math.abs(dy) ? "swipe" : "knob"
+}

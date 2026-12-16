@@ -6,7 +6,7 @@ import { useAudioAnalyser } from "@/features/audio/useAudioAnalyser"
 import { TrackControls } from "../songs/TrackControls"
 import { useStageRuntime } from "./useStageRuntime"
 import { PerformControls, PerformSurface } from "../performance/PerformanceControls"
-import { createPerformance } from "../performance/performanceState.mjs"
+import { adjacentPatch, createPerformance, patchIds, patches } from "../performance/performanceState.mjs"
 import type { Performance } from "../performance/patchSettings"
 
 type StageViewProps = {
@@ -30,6 +30,55 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
     routes: audioRoutes,
     onFrame: sendAudioFrame,
   })
+  const preview = useRef<HTMLDivElement | null>(null)
+  const launch = useRef<HTMLButtonElement | null>(null)
+  const [full, setFull] = useState(false)
+  const [fallback, setFallback] = useState(false)
+
+  async function enterFullscreen() {
+    const element = preview.current
+    if (!element) return
+    if (!performanceState) updatePerformance(lastPerformance.current)
+    try {
+      if (!element.requestFullscreen) throw new Error("No native fullscreen")
+      await element.requestFullscreen()
+      setFallback(false)
+      setFull(true)
+    } catch {
+      setFallback(true)
+      setFull(true)
+    }
+    element.focus({ preventScroll: true })
+  }
+  function exitFullscreen() {
+    if (document.fullscreenElement === preview.current) void document.exitFullscreen()
+    setFull(false)
+    setFallback(false)
+    launch.current?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (!producer) return
+    const changed = () => {
+      if (document.fullscreenElement === preview.current) setFull(true)
+      else {
+        setFull(false)
+        launch.current?.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener("fullscreenchange", changed)
+    return () => document.removeEventListener("fullscreenchange", changed)
+  }, [producer])
+  useEffect(() => {
+    if (!fallback) return
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => { document.body.style.overflow = overflow }
+  }, [fallback])
+  function switchPatch(direction: number) {
+    if (!performanceState || connectionStatus !== "connected") return
+    updatePerformance(createPerformance(adjacentPatch(performanceState.patch, direction)))
+  }
+
   const track = useRef<HTMLAudioElement | null>(null)
   const [trackStatus, setTrackStatus] = useState<"idle" | "playing" | "paused">("idle")
   function stopTrack() {
@@ -131,11 +180,37 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
           onClick={() => updatePerformance(lastPerformance.current)}>Perform</button>
         <button type="button" aria-pressed={performanceState === null} disabled={connectionStatus !== "connected"}
           onClick={() => updatePerformance(null)}>Studio</button>
+        <button type="button" ref={launch} disabled={connectionStatus !== "connected"}
+          onClick={() => void enterFullscreen()}>Fullscreen Perform</button>
       </nav>
-      <div className="stage-preview-canvas">
+      <div className="stage-preview-canvas" ref={preview} data-fullscreen-perform={full}
+        data-fullscreen-fallback={fallback} tabIndex={full ? 0 : -1}
+        aria-label={full ? "Fullscreen performance: swipe sideways to change effects" : "Performance preview"}
+        onKeyDown={(event) => {
+          if (!full) return
+          if (event.key === "Escape" && fallback) exitFullscreen()
+          if (event.target !== event.currentTarget) return
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault()
+            switchPatch(event.key === "ArrowRight" ? 1 : -1)
+          }
+        }}>
         <canvas ref={canvasRef} className="stage-canvas" />
         {performanceState && <PerformSurface performance={performanceState} update={updatePerformance}
-          disabled={connectionStatus !== "connected"} />}
+          disabled={connectionStatus !== "connected"} switchPatch={full ? switchPatch : undefined} />}
+        {full && <nav className="fullscreen-transport" aria-label="Fullscreen performance controls">
+          {performanceState && <>
+            <button type="button" aria-label="Previous effect" disabled={connectionStatus !== "connected"}
+              onClick={() => switchPatch(-1)}>‹</button>
+            <select aria-label="Fullscreen effect" value={performanceState.patch} disabled={connectionStatus !== "connected"}
+              onChange={event => updatePerformance(createPerformance(event.currentTarget.value))}>
+              {patchIds.map(id => <option key={id} value={id}>{patches[id as keyof typeof patches].label}</option>)}
+            </select>
+            <button type="button" aria-label="Next effect" disabled={connectionStatus !== "connected"}
+              onClick={() => switchPatch(1)}>›</button>
+          </>}
+          <button type="button" onClick={exitFullscreen} aria-label="Exit fullscreen">×</button>
+        </nav>}
       </div>
       {performanceState && <PerformControls performance={performanceState} update={updatePerformance}
         disabled={connectionStatus !== "connected"} />}
