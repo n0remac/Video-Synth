@@ -1,10 +1,13 @@
+import { createMaterial, materialSize, stepMaterial } from "./noiseMaterials.mjs"
 import { createCloudWeather, stepCloudWeather } from "./cloudWeather.mjs"
 import type { NumericEffectDefinition } from "../../../effects/effectTypes"
 
 const fragmentShader = /* glsl */ `
 varying vec2 vUv;
 uniform vec3 uColor, uCloudGather, uCloudGustForward, uCloudGustSide;
-uniform float uAspect, uTime, uGroupTime, uCloudTime, uTexture, uScale, uContrast, uBass, uHigh;
+uniform float uAspect, uTime, uCloudTime, uTexture, uScale, uContrast;
+uniform sampler2D uCellGrid, uPixelGrid;
+uniform vec2 uCellDrift;
 
 float hash31(vec3 p) {
   p = fract(p * .1031);
@@ -26,23 +29,13 @@ float evolvingField(vec2 p, float t) {
   return mix(field(p, slice), field(p, slice + 1.), smoothstep(0., 1., fract(t)));
 }
 
-float groupMask(vec2 uv, float time) {
-  // Low spatial frequency gives neighboring pixels a shared silhouette.
-  // Time evolves this silhouette in place instead of panning it across the screen.
-  vec2 p = uv * 3.65 + vec2(12.7, 19.3);
-  p += .22 * sin(p.yx * vec2(1.67, 1.92));
-  float density = evolvingField(p, 7.35 + time);
-  return smoothstep(.46, .60, density);
+float occupied(sampler2D grid, vec2 id) {
+  return texture2D(grid, (mod(id, 32.) + .5) / 32.).r;
 }
-
-float grain(vec2 p, float t) {
-  float phase = fract(t);
-  return mix(hash31(vec3(floor(p), floor(t))),
-             hash31(vec3(floor(p), floor(t) + 1.)), smoothstep(0., 1., phase));
-}
-float cells(vec2 p) {
+vec2 cells(vec2 p) {
   vec2 square = floor(p);
   vec2 f = fract(p);
+  vec2 winner = square;
   float nearest = 9., next = 9.;
   for (int y = -1; y <= 1; ++y) {
     for (int x = -1; x <= 1; ++x) {
@@ -52,11 +45,12 @@ float cells(vec2 p) {
       vec2 delta = g + seed - f;
       float d = dot(delta, delta);
       next = min(next, max(nearest, d));
-      nearest = min(nearest, d);
+      if (d < nearest) { nearest = d; winner = id; }
     }
   }
-  return .16 + .74 * (1. - smoothstep(.015, .28, sqrt(next) - sqrt(nearest)))
-       + .1 * (1. - smoothstep(0., .85, sqrt(nearest)));
+  float seam = 1. - smoothstep(.02, .22, sqrt(next) - sqrt(nearest));
+  float color = .42 + .32 * seam + .22 * hash31(vec3(winner, 81.));
+  return vec2(color, occupied(uCellGrid, winner));
 }
 vec3 weatherLanes(float crosswind) {
   float below = 1. - smoothstep(-.42, -.04, crosswind);
@@ -90,26 +84,26 @@ vec3 shade(float raw, float coverage, float treble) {
   vec3 light = mix(uColor, vec3(1.), value * value * .58);
   return mix(vec3(.005, .007, .012), mix(dark, light, value), coverage);
 }
-vec3 materialAt(float kind, vec2 uv, vec2 p, vec2 bend, float treble) {
+vec3 materialAt(float kind, vec2 uv) {
   if (kind > .5 && kind < 1.5) {
     float density = cloudDensity(uv);
     // Cloud uses its own density for both color and silhouette; no shared group mask.
     return shade(smoothstep(.37, .83, density), smoothstep(.46, .65, density), 0.);
   }
-  float raw = kind < .5
-    ? grain(p * 11. + vec2(43., 16.), uTime * 2.7) * .78 + .11
-    : cells(p * 1.15);
-  return shade(raw, groupMask(uv + bend * uBass * .095, uGroupTime), treble);
+  if (kind < .5) {
+    vec2 id = floor(uv * (8. + uScale * 1.4) - floor(uTime * vec2(2.1, .65)) + 16.);
+    return shade(.61 + .31 * hash31(vec3(id, 97.)), occupied(uPixelGrid, id), 0.);
+  }
+  vec2 q = (uv - uCellDrift - uTime * vec2(.10, .033)) * (4. + uScale * .75) + 16.;
+  vec2 cell = cells(q);
+  return shade(cell.x, cell.y, 0.);
 }
 void main() {
   vec2 uv = (vUv - .5) * vec2(uAspect, 1.);
-  vec2 bend = sin(uv.yx * vec2(8., 6.) + vec2(uTime, -uTime * .83));
-  vec2 p = (uv + bend * (.017 + uBass * .095)) * uScale + uTime * vec2(.32, -.19);
-  float treble = uHigh > .001 ? uHigh * (grain(p * 15. + 27., uTime * 2.7) - .5) * .31 : 0.;
   float first = floor(uTexture);
   float blend = fract(uTexture);
-  vec3 color = materialAt(first, uv, p, bend, treble);
-  if (blend > .002) color = mix(color, materialAt(first + 1., uv, p, bend, treble), blend);
+  vec3 color = materialAt(first, uv);
+  if (blend > .002) color = mix(color, materialAt(first + 1., uv), blend);
   gl_FragColor = vec4(color, 1.);
   #include <colorspace_fragment>
 }
@@ -119,7 +113,7 @@ export const noiseMachine = {
   id: "noise-machine", label: "Noise", kind: "generator",
   colorControl: { label: "Noise color", defaultValue: "#557fe8" },
   parameters: [
-    { key: "texture", label: "Texture (Grain / Cloud / Cells)", min: 0, max: 2, step: 1, defaultValue: 1, defaultSource: "smooth", defaultAmount: 0 },
+    { key: "texture", label: "Texture (Pixels / Cloud / Cells)", min: 0, max: 2, step: 1, defaultValue: 1, defaultSource: "smooth", defaultAmount: 0 },
     { key: "scale", label: "Texture scale", min: 2, max: 18, step: .1, defaultValue: 5, defaultSource: "smooth", defaultAmount: 0 },
     { key: "contrast", label: "Contrast", min: .5, max: 2.3, step: .01, defaultValue: 1.35, defaultSource: "smooth", defaultAmount: 0 },
     { key: "speed", label: "Motion speed", min: 0, max: 2.2, step: .01, defaultValue: .37, defaultSource: "smooth", defaultAmount: 0 },
@@ -127,10 +121,20 @@ export const noiseMachine = {
   ],
   create({ three, scene, world }) {
     let weather = createCloudWeather()
+    const cells = createMaterial("cells")
+    const pixels = createMaterial("pixels")
+    const toTexture = (image: Uint8Array) => {
+      const texture = new three.DataTexture(image, materialSize, materialSize, three.RedFormat)
+      texture.needsUpdate = true
+      return texture
+    }
+    const cellTexture = toTexture(cells.image)
+    const pixelTexture = toTexture(pixels.image)
     const uniforms = {
       uColor: { value: new three.Color("#557fe8") }, uAspect: { value: 1 }, uTime: { value: 0 },
-      uGroupTime: { value: 0 }, uCloudTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
-      uBass: { value: 0 }, uHigh: { value: 0 },
+      uCloudTime: { value: 0 }, uTexture: { value: 1 }, uScale: { value: 5 }, uContrast: { value: 1.35 },
+      uCellGrid: { value: cellTexture }, uPixelGrid: { value: pixelTexture },
+      uCellDrift: { value: new three.Vector2() },
       uCloudGather: { value: new three.Vector3() },
       uCloudGustForward: { value: new three.Vector3() },
       uCloudGustSide: { value: new three.Vector3() },
@@ -167,23 +171,21 @@ export const noiseMachine = {
         uniforms.uTime.value += dt * values.speed
         // Motion can stop the wind, not the formation/dissolution of cloud density.
         uniforms.uCloudTime.value += dt * .17
-        // Let performers speed up the texture without making the broad regions flicker.
-        uniforms.uGroupTime.value += dt * .72 * values.speed / (.70 + values.speed)
         // Only run two texture generators during the brief crossfade.
         const move = (value: number, target: number, step: number) =>
           value + Math.sign(target - value) * Math.min(Math.abs(target - value), step)
         uniforms.uTexture.value = wasVisible ? move(uniforms.uTexture.value, target, dt * 9) : target
-        // Other materials keep their existing mappings. When Cloud is not selected, its
-        // past gusts can coast but audio cannot start new weather in another texture.
+        // Past gusts can coast, but only the selected material receives new audio triggers.
         const cloudResponse = target === 1 ? response : 0
         stepCloudWeather(weather, audioBands?.bass ?? 0, audioBands?.high ?? 0, cloudResponse, dt)
         const [a, b, c] = weather.lanes
         uniforms.uCloudGather.value.set(a.density, b.density, c.density)
         uniforms.uCloudGustForward.value.set(a.forward, b.forward, c.forward)
         uniforms.uCloudGustSide.value.set(a.sideways, b.sideways, c.sideways)
-        uniforms.uBass.value += ((audioBands?.bass ?? 0) * response - uniforms.uBass.value) * (1 - Math.exp(-dt * 11))
-        uniforms.uHigh.value += ((audioBands?.high ?? 0) * response - uniforms.uHigh.value) * (1 - Math.exp(-dt * 17))
-        if (!response || !wasVisible) uniforms.uBass.value = uniforms.uHigh.value = 0
+        const bass = audioBands?.bass ?? 0, high = audioBands?.high ?? 0
+        if (target === 2 && stepMaterial(cells, bass, high, response, values.speed, dt)) cellTexture.needsUpdate = true
+        if (target === 0 && stepMaterial(pixels, bass, high, response, values.speed, dt)) pixelTexture.needsUpdate = true
+        uniforms.uCellDrift.value.set(cells.push, cells.rise + .34 * cells.push)
       },
       dispose() {
         mesh.removeFromParent()
