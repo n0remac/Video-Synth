@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useAudioInputDevices } from "@/features/audio/useAudioInputDevices"
 import { useAudioAnalyser } from "@/features/audio/useAudioAnalyser"
+import { TrackControls } from "../songs/TrackControls"
 import { useStageRuntime } from "./useStageRuntime"
 import { PerformControls, PerformSurface } from "../performance/PerformanceControls"
 import { createPerformance } from "../performance/performanceState.mjs"
@@ -29,6 +30,29 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
     routes: audioRoutes,
     onFrame: sendAudioFrame,
   })
+  const track = useRef<HTMLAudioElement | null>(null)
+  const [trackStatus, setTrackStatus] = useState<"idle" | "playing" | "paused">("idle")
+  function stopTrack() {
+    if (!track.current) return
+    track.current = null
+    audio.stop()
+    setTrackStatus("idle")
+  }
+  function playTrack(url: string) {
+    stopSong()
+    const element = new Audio(url)
+    element.preload = "auto"
+    track.current = element
+    element.addEventListener("playing", () => { if (track.current === element) setTrackStatus("playing") })
+    element.addEventListener("pause", () => {
+      if (track.current === element) setTrackStatus(element.ended ? "idle" : "paused")
+    })
+    element.addEventListener("ended", () => { if (track.current === element) stopTrack() })
+    void audio.start({ element })
+  }
+  function pauseTrack() { track.current?.pause() }
+  function resumeTrack() { void track.current?.play().catch(() => stopTrack()) }
+
   const audioInputDevices = useAudioInputDevices()
   const lastPerformance = useRef<Performance>(createPerformance())
   useEffect(() => {
@@ -46,7 +70,8 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
   }, [audio, connectionStatus, songTransport.state])
 
   async function toggleLiveInput() {
-    if (audio.running) {
+    if (track.current) stopTrack()
+    else if (audio.running) {
       audio.stop()
       return
     }
@@ -69,10 +94,10 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
           <button
             type="button"
             onClick={() => void toggleLiveInput()}
-            data-active={audio.running}
+            data-active={audio.running && !track.current}
             disabled={connectionStatus !== "connected" && !audio.running}
           >
-            {audio.running ? "Stop Audio" : "Start Audio"}
+            {audio.running && !track.current ? "Stop Audio" : "Start Audio"}
           </button>
           <select
             aria-label="Live audio input device"
@@ -99,6 +124,8 @@ export function StageView({ producer = false, embedded = false, onStudioChange }
           </span>
         </div>
       )}
+      <TrackControls play={playTrack} stop={stopTrack} pause={pauseTrack} resume={resumeTrack}
+        status={trackStatus} disabled={connectionStatus !== "connected" || audio.status === "requesting"} />
       <nav className="perform-mode-select" aria-label="Show mode">
         <button type="button" aria-pressed={performanceState !== null} disabled={connectionStatus !== "connected"}
           onClick={() => updatePerformance(lastPerformance.current)}>Perform</button>

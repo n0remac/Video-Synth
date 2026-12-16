@@ -1,3 +1,4 @@
+import { createTrackLibrary } from "./src/server/trackLibrary.mjs"
 import { readPerformance } from "./src/features/performance/performanceState.mjs"
 import { createServer } from "node:http"
 import { createShowRegistry, createShowStateStore } from "./src/server/showSessions.mjs"
@@ -759,8 +760,18 @@ function isSongTransportUpdateMessage(message) {
 
 app.prepare().then(async () => {
   const wledSync = wledEnabled ? await createWledSyncRuntime() : null
+  const trackLibrary = createTrackLibrary()
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname
+    if (path === "/api/track-library" || path.startsWith("/api/track-library/")) {
+      void trackLibrary(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed) {
+          response.writeHead(500, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+          response.end(JSON.stringify({ error: "Unable to complete the track library request." }))
+        } else if (!response.writableEnded) response.destroy()
+      })
+      return
+    }
     if (path === "/api/show/new") {
       if (request.method !== "POST") {
         response.writeHead(405).end()

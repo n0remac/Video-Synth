@@ -46,6 +46,7 @@ type UseAudioAnalyserOptions = {
 
 type StartAudioAnalyserOptions = {
   deviceId?: string
+  element?: HTMLAudioElement
 }
 
 export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
@@ -53,6 +54,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
   const analyserRef = useRef<AnalyserNode | null>(null)
   const animationFrameRef = useRef<number | null>(null)
   const workletNodeRef = useRef<AudioWorkletNode | null>(null)
+  const elementRef = useRef<HTMLAudioElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const lifecycleRef = useRef(createCaptureLifecycle())
   const routesRef = useRef<AudioWorkletRouteConfig[]>(options.routes ?? [])
@@ -93,6 +95,8 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
 
   const stop = useCallback(() => {
     lifecycleRef.current.stop()
+    elementRef.current?.pause()
+    elementRef.current = null
     if (animationFrameRef.current !== null) {
       cancelAnimationFrame(animationFrameRef.current)
       animationFrameRef.current = null
@@ -119,7 +123,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
       window.AudioContext ??
       (window as WindowWithWebkitAudio).webkitAudioContext
 
-    if (!AudioContextConstructor || !navigator.mediaDevices?.getUserMedia) {
+    if (!AudioContextConstructor || (!startOptions.element && !navigator.mediaDevices?.getUserMedia)) {
       setStatus("not-supported")
       return
     }
@@ -141,18 +145,29 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
         audioConstraints.deviceId = { exact: startOptions.deviceId }
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-        video: false,
-      })
-      if (!lifecycleRef.current.acceptStream(lifecycle, stream)) return
-      stream.getTracks().forEach((track) => track.addEventListener("ended", () => {
-        if (lifecycleRef.current.isCurrent(lifecycle)) stop()
-      }, { once: true }))
-      const audioContext = new AudioContextConstructor()
-      const source = audioContext.createMediaStreamSource(stream)
-      streamRef.current = stream
-      audioContextRef.current = audioContext
+      const element = startOptions.element
+      let audioContext: AudioContext
+      let source: AudioNode
+      if (element) {
+        audioContext = new AudioContextConstructor()
+        audioContextRef.current = audioContext
+        elementRef.current = element
+        source = audioContext.createMediaElementSource(element)
+        source.connect(audioContext.destination)
+        // Both calls must start in the user's Play click, before the first await.
+        await Promise.all([audioContext.resume(), element.play()])
+        if (!lifecycleRef.current.isCurrent(lifecycle)) return
+      } else {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false })
+        if (!lifecycleRef.current.acceptStream(lifecycle, stream)) return
+        stream.getTracks().forEach((track) => track.addEventListener("ended", () => {
+          if (lifecycleRef.current.isCurrent(lifecycle)) stop()
+        }, { once: true }))
+        streamRef.current = stream
+        audioContext = new AudioContextConstructor()
+        audioContextRef.current = audioContext
+        source = audioContext.createMediaStreamSource(stream)
+      }
       setStatus("running")
 
       if ("audioWorklet" in audioContext && audioContext.audioWorklet) {
@@ -171,11 +186,12 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
         workletNode.port.onmessage = (event) => {
           const message = event.data as AudioWorkletAnalysisMessage
 
-          if (message?.type !== "analysis") {
+          if (message?.type !== "analysis" || element?.paused || !lifecycleRef.current.isCurrent(lifecycle)) {
             return
           }
 
-          onFrameRef.current?.(message.frame)
+          const analysis = element ? { ...message.frame, source: "song" as const } : message.frame
+          onFrameRef.current?.(analysis)
           if (message.frame.timestamp - lastDisplayFrameAtRef.current >= 100) {
             lastDisplayFrameAtRef.current = message.frame.timestamp
             setFrame(message.frame)
@@ -205,6 +221,11 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
       analyserRef.current = analyser
 
       function tick() {
+        if (!lifecycleRef.current.isCurrent(lifecycle)) return
+        if (element?.paused) {
+          animationFrameRef.current = requestAnimationFrame(tick)
+          return
+        }
         analyser.getByteFrequencyData(frequencyData)
         analyser.getFloatTimeDomainData(timeDomainData)
         const timestamp = performance.now()
@@ -264,7 +285,7 @@ export function useAudioAnalyser(options: UseAudioAnalyserOptions = {}) {
 
         const frame: AudioAnalysisFrame = {
           ...baseFrame,
-          source: "analyser",
+          source: element ? "song" : "analyser",
           routes: routeSignals,
         }
 

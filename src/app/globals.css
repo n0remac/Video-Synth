@@ -2023,3 +2023,9 @@ canvas {
 .perform-controls details p { margin: 6px 0; }
 .perform-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
 .perform-knobs label { display: grid; gap: 3px; }
+
+.track-controls { margin: .8rem 0; padding: .65rem .85rem; border: 1px solid #ffffff30; border-radius: .65rem; min-width: 0; }
+.track-controls summary { cursor: pointer; font-weight: 600; }
+.track-controls input { max-width: 100%; }
+.track-controls li, .track-transport { margin: .45rem 0; overflow-wrap: anywhere; }
+.track-transport { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
